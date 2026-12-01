@@ -13,6 +13,10 @@ get several PDF pages as the result.
 **Version V0.22** (01.12.2026) · Author: SNE-OPEN LAB · Interface and engine
 work: QWEN3.8 FlashNext · Code checked for third-party content (SBOM) by SCANOSS.
 
+AI ASSISTED ENGINEERING:
+Not Just Prompt Slop - This software was built through rigorous iteration. 
+The stats: ~23k lines of Python, 130 compute hours, and 48 hours of human interaction (v0.22) dedicated to bug fixing, testing,refinement and verification. It is a testament to the effort required to build real software with AI. As an ongoing project, this app is a beta-version release — stay tuned for future iterations focused on troubleshooting and enhancement. You can still expect bugs & mistakes - but we are on it to fix it.
+
 ![Gamma Ninja GUI](assets/screenshot.jpg)
 
 ---

@@ -19,6 +19,10 @@
  This ReadMe: README.txt in the project folder - open it inside the app
               with Help > ReadMe (its own reading window, no editor).
 
+AI ASSISTED ENGINEERING:
+Not Just Prompt Slop - This software was built through rigorous iteration. 
+The stats: ~23k lines of Python, 130 compute hours, and 48 hours of human interaction (v0.22) dedicated to bug fixing, testing,refinement and verification. It is a testament to the effort required to build real software with AI. As an ongoing project, this app is a beta-version release — stay tuned for future iterations focused on troubleshooting and enhancement. You can still expect bugs & mistakes - but we are on it to fix it.
+
 
 0. WHAT THIS IS - AND WHAT IT IS NOT
 ------------------------------------
@@ -26,8 +30,9 @@ Gamma-Ninja is a private hobby project: one person's tool for looking at gamma
 spectra, published because it might be useful to others. No company behind it,
 no product, no sales, no support contract, no advertising, no commercial
 interest of any kind. Free software under the MIT license, published exactly as
-it is, WITHOUT ANY WARRANTY. It is a reading aid for spectra, not a released
-measuring instrument, and it makes no legal statement about a sample. Measuring
+it is, WITHOUT ANY WARRANTY. 
+
+It is a reading aid for spectra, not a released measuring instrument, and it makes no legal statement about a sample. Measuring
 radioactive material follows the rules of the country you are in.
 
 The example spectra in INPUT/ are a Th232 spectrum from a NORM source. NORM =
