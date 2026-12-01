@@ -1,0 +1,290 @@
+# GAMMA-NINJA
+
+Gamma spectra: subtract the background, find the peaks, identify the nuclides,
+get several PDF pages as the result.
+
+> **Detector note:** Gamma-Ninja is designed for **NaI(Tl)** and **CsI(Tl)**
+> scintillation detectors. The peak-search parameters, resolution model and
+> nuclide matching are tuned for the typical FWHM (~7 % at 662 keV) and the
+> Compton-continuum shape of these detectors. HPGe or other high-resolution
+> semiconductor spectra will produce unreliable peak counts and nuclide
+> assignments.
+
+**Version V0.22** (01.12.2026) · Author: SNE-OPEN LAB · Interface and engine
+work: QWEN3.8 FlashNext · Code checked for third-party content (SBOM) by SCANOSS.
+
+![Gamma Ninja GUI](assets/screenshot.jpg)
+
+---
+
+## What this is - and what it is not
+
+Gamma-Ninja is a **private hobby project**. One person's tool for looking at
+gamma spectra, written for himself and published because it might be useful to
+others. There is no company behind it, no product, no sales, no support
+contract, no advertising and no commercial interest of any kind. It is free
+software under the MIT license, it is published exactly as it is, and it comes
+**without any warranty**. It is a reading aid for spectra - it is not a
+released measuring instrument, and it makes no legal statement about a sample.
+
+Measuring radioactive material follows the rules of the country you are in.
+The app itself handles no source and stores no dose or activity claim.
+
+**NORM.** The example spectra in `INPUT/` are a **Th232 spectrum from a NORM
+source**. NORM = **Naturally Occurring Radioactive Material**: material whose
+radioactivity comes from radionuclides that are simply present in nature.
+NORM is everywhere: soil, stone, building material, concrete and tiles, 
+scale in water and pipe systems etc. 
+A NORM sample here is such material, measured long enough that its own decay chains become visible. The example is chosen so that a thorium
+series can be followed line by line.
+
+---
+
+## What the app does
+
+Gamma-Ninja takes two gamma spectra (sample and background, one CSV file each),
+forms the difference and evaluates the net spectrum:
+
+- peak search in the net spectrum (signal/noise, peak area, width/FWHM)
+- matching to gamma lines from the decay schemes stored with the app
+  (all nuclide data is local - the app never needs an internet connection)
+- energy calibration: found anchor peaks correct the energy axis
+- overlay lines of the selected nuclides or decay chain in the plot
+- Compton analysis: continuum, Compton edge and backscatter bump
+- peak table under the plot (label, detected, x, delta, fwhm, roi values,
+  rel_amp, roi_basis)
+- result as a PDF with several pages (one page per energy range, optionally a
+  logarithmic one too) plus CSV files with the numbers
+
+Nothing is frozen or bundled: the engine (`hard_subtract.py`) and the window
+program (`gui/hard_subtract_gui.py`) are plain editable files, a changed line
+takes effect on the next start.
+
+## Requirements
+
+- Python 3.9 or newer (3.13 used during development), with tkinter
+  (tkinter comes with the python.org installer on Windows and macOS)
+- `matplotlib`, `numpy`, `Pillow` — the list is in `requirements.txt`
+
+The libraries are installed **once**; the analysis itself never needs an internet
+connection. Every command below can be copied as it stands.
+
+### Windows 10 / 11 — Command Prompt (start menu → `cmd`)
+
+```bat
+py -0p
+py -3 -m pip install matplotlib numpy pillow
+py -3 -c "import matplotlib, numpy, PIL, tkinter; print('libs ok')"
+```
+
+`py` unknown → install Python first (`winget install -e --id Python.Python.3.13`
+or the python.org installer with “Add python.exe to PATH” ticked). Access denied
+→ `py -3 -m pip install --user matplotlib numpy pillow`. `No module named
+'_tkinter'` → tkinter belongs to the Python installer, not to pip: install
+Python again with “tcl/tk and IDLE” ticked.
+
+### macOS — Terminal (Launchpad → Terminal)
+
+```bash
+python3 --version
+python3 -m pip install matplotlib numpy pillow
+python3 -c "import matplotlib, numpy, PIL, tkinter; print('libs ok')"
+```
+
+If `python3` asks for developer tools or pip answers `externally-managed-environment`
+(Homebrew's Python), build an environment inside the project folder - every
+launcher here looks for `.venv` first, so the double-click start works after it:
+
+```bash
+cd "/pfad/zu/Gamma-Ninja"
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+Same three lines on Windows (`py -3 -m venv .venv`,
+`.venv\Scripts\python -m pip install -r requirements.txt`). When a line prints
+`libs ok`, `Start_Gamma_Ninja.bat` and `Gamma-Ninja.app` start with no further setup.
+
+## Start it (mouse click)
+
+| System | Double-click | What happens |
+|---|---|---|
+| **macOS** | `Gamma-Ninja.app` | The analysis window opens. Errors are written to `gui/app.log`. |
+| **macOS** | `Start_Gamma_Ninja.command` | Same, but in a Terminal window (handy when something goes wrong). |
+| **Windows** | `Start_Gamma_Ninja.bat` | The analysis window opens; the console window shows the log and any error. |
+
+The launchers contain no program code of their own: they look for a Python that
+has `matplotlib` and `Pillow` (`.venv` first, then the usual installs) and start
+`gui/hard_subtract_gui.py`, or print the install command that fits. The app is
+not code-signed - on a downloaded folder, right-click `Gamma-Ninja.app` →
+**Open** → **Open** once, or clear the quarantine flag with
+`xattr -dr com.apple.quarantine Gamma-Ninja`.
+
+## Put your spectra in
+
+`INPUT/` — two CSV files (energy, counts). The one with more total counts
+becomes the sample, the other the background; "Swap roles" reverses that. The
+included example is the NORM spectrum described above. Results (PDF, `net.csv`,
+`roi.csv`, and for Auto Detect `auto_detect.csv`) are written to `OUTPUT/` on
+every run.
+
+## Layout of this folder
+
+```
+hard_subtract.py            engine: analysis, plots, PDF pages
+gui/hard_subtract_gui.py    the window program (Tkinter)
+gui/launch_gamma.sh         start helper used by Gamma-Ninja.app (macOS)
+gui/launcher.applescript    source of Gamma-Ninja.app (recompile with osacompile)
+gui/Start_Gamma_Analyse.command
+gui/selbsttest.py           self test: two runs through the window program
+chain_schemes.py            decay chain schemes (Th232 / U238 / U235, variants)
+nuclide_schemes.py          decay scheme pages of the single nuclides
+nuclide_schemes_bipm.py     scheme entries from BIPM-5 (generated)
+nuclide_schemes_icrp.py     scheme entries from ICRP (generated)
+bipm_extra.py               line lists and nuclide info from BIPM-5 (generated)
+schemes_bipm.json           half-lives, gamma lines, intensities (generated)
+AppIcon/                    window banner, page seal, fallback pictures, icon
+INPUT/  OUTPUT/             your spectra / the results
+assets/screenshot.jpg     the picture at the top of this ReadMe
+README.txt                  the ReadMe as shown inside the app (Help > ReadMe)
+DATA_SOURCES.txt            reference works behind the numbers
+Gamma-Ninja.app             double-click start, macOS
+Start_Gamma_Ninja.command   double-click start, macOS (with Terminal)
+Start_Gamma_Ninja.bat       double-click start, Windows
+requirements.txt  LICENSE   install list, license
+```
+
+## Menus and settings in short
+
+1 spectra in `INPUT` · 2 decay chain (overlay + calibration) · 3 single
+nuclides with a role each (ROI/FWHM, calibrate, overlay) · 4 smoothing ·
+5 plot ranges and log views · 6 Compton pattern and dark output · Run analysis
+· Auto Detect · preview of every PDF page in the window · File / Settings /
+Help menus.
+
+## Auto Detect
+
+"Auto Detect" (next to "Run analysis") needs no selection at all. It works in
+one fixed order, shows what it finds and **applies nothing**: no fit, no ROI, no
+FWHM evaluation. Everything it found is in the PDF and in `auto_detect.csv`;
+the window itself proposes nothing.
+
+1. **Peak inventory - NA1, NA2, NA3 ...** every local maximum of the smoothed
+   net spectrum, in energy order, with position, centroid, net counts, measured
+   FWHM and integrated SNR. Weak maxima stay in the list, marked as weak. The
+   same numbers mark the peaks in the plot (`NA1 - 83 keV`).
+2. **The decay chains first** - a series is a fingerprint. Every NA peak against
+   every chain variant, peak score 0-100; above **70** the peak belongs to that
+   chain. Under the table the chains that matched are summarised (candidate
+   score, strong lines on peaks, peaks claimed, mean distance, axis note). A
+   chain claims its signals only when at least two of its lines stand above the
+   score line, and a series whose own strongest lines are missing is ruled out.
+   A series with a **diagnostic anchor** (Bi-214 609.3 keV for U-238, Tl-208
+   583.2 keV for Th-232, Pa-234m 1001.0 keV for chemically separated uranium)
+   is anchored on that peak; a competing series that only reaches the anchored
+   series' peaks is held below the line and the reason is printed.
+3. **The single nuclides, peak by peak**, for everything no chain explains -
+   and the patterns: a nuclide with several strong lines in the measured axis
+   is judged with its whole pattern, companion signals add points, a strong line
+   with no signal costs points (page 3b).
+4. **The summary, split in two**: 4a the chain that was found with all its
+   signals, 4b the signals that belong to no chain, each with its most probable
+   nuclide.
+
+An **axis note** names a common distance of a candidate's lines (`axis note
+-36.0 keV`). It is shown, never applied: Auto Detect shifts no axis - a note is
+an offer to look at the calibration, not a match. Single nuclides are judged by
+their lines and their pattern alone; the fingerprint rules above are chain rules
+only.
+
+PDF pages: "Auto Detect 1 - peak inventory", "2 - cross-check with the decay
+chains", "3 - peaks without a chain match", "3b - signals that belong together",
+"4a - the decay chain found", "4b - the signals that belong to no chain".
+Solid signals are bold, the most probable candidates are framed in colour, the
+summary box above the spectrum names the strongest signals in the colour of
+their marks in the plot. Single nuclides with a half-life under a year are left
+out (a stored sample no longer holds them); `--auto-all-half-lives` or
+`--auto-min-half-life DAYS` change that gate. Command line: `--auto-suggest`,
+`--auto-apply`, `--auto-smooth`, `--auto-min-score`, `--auto-variants`.
+
+![Gamma Ninja GUI](assets/screenshot_02.png)
+
+## Chain variant names
+
+The separated uranium variant is **chem-sptd** in short places (legend, table
+columns, `auto_detect.csv`, PDF file names) and **chemically separated** where
+the name is written out. Older spellings (`20y`, `glas`, `getrennt`) are still
+accepted in commands and saved settings - only never displayed.
+
+## Decay-scheme pages
+
+Every scheme reads left to right: parent level, the daughter's levels with
+their energies and J values, the red gamma arrows of that daughter, and the
+names of those transitions at the outer edge. Nuclides with two daughters
+mirror the same structure to the left. Rare-branch labels are placed on free
+ground and tied to their arrow by a dotted leader. The short text under a scheme
+- origin, parent, what the picture shows - is written in our own wording;
+**BIPM-5 stays named as the source** of the numbers. Labels at peaks in the
+spectrum stand at the peak, and a label that would overlap its neighbour moves
+one line up with a thin leader to its peak.
+
+![Gamma Ninja GUI](assets/screenshot_03.png)
+
+## Console text and the default look
+
+Everything the program says is English at the source: the log, the peak and
+calibration notes, the Compton findings, the Auto Detect tables, the `--help`
+text and the PDF report pages. German only remains in user input synonyms
+(`none` / `keine`, roles `full` / `roi` / `overlay` ...). The window opens in
+**dark mode**; untick "Dark output" in section 6 for white output (saved in
+`gui/gui_settings.json`).
+
+## The page mark
+
+Every PDF page and every preview page carries the SNE seal at the top left, the
+same size in light and dark output. Its resolution is set by `PDF_PAGE_DPI` and
+`PDF_LOGO_INTERPOLATION` in `gui/hard_subtract_gui.py`; a bigger original
+(`AppIcon/SNE_LOGO_HD.png` dark, `AppIcon/SNE_LOGO_W_HD.png` light) is used as
+soon as it is in the folder. Settings → "Hide page logo" switches the seal off.
+
+## What each version changed
+
+| Version | Change |
+|---|---|
+| V0.1 - V0.8 | legend and status box into the page header, wheel behaviour, Compton labels in the band above the spectrum, ReadMe inside the app, delta column, PDF named by its content, new pictures |
+| V0.9 | SNE seal at a fixed size on every page, page-logo switch |
+| V0.10 | English console text at the source, dark output by default |
+| V0.11 | decay schemes read in one direction, mirrored schemes for two daughters |
+| V0.12 | Auto Detect: peak inventory NA1, NA2, ... and the chain cross-check |
+| V0.13 | Auto Detect scoring and the way its list is built |
+| V0.14 | Auto Detect as readable table pages, one score per row, the right nuclides found |
+| V0.15 | Auto Detect: signals that belong together (patterns, page 3b), a chain claims only an established series |
+| V0.16 | Auto Detect: one maximum - one line, axis notes shown but never applied, chain variants and what a sample rules out |
+| V0.17 | Auto Detect: prominence gate for the peak inventory, diagnostic anchors for the chains, summary-box colours |
+| V0.18 | Auto Detect: line-by-line chain intensities, "chem-sptd" as the variant name |
+| V0.19 | X-ray range analysis and annotation fix: chain must-lines, X-ray pattern lines, photopeak rule |
+| V0.20 | decay-scheme pages with readable rare-branch labels and our own text, spectrum peak labels anchored on the peak |
+| V0.21 | Compton pattern names its peak; manual mode can fit the axis over all chosen lines |
+| V0.22 | Auto Detect: one fingerprint window per decay chain, axis notes carry their own signal lines, a series that only borrows another series' fingerprint is named and held below the line - single nuclides untouched |
+
+The running version number sits small and grey in the bottom-right corner of the
+window and in the title of the ReadMe window.
+
+## License
+
+Open source — see `LICENSE` (MIT) for the code, and `DATA_SOURCES.txt` for the
+reference data. Author: SNE-OPEN LAB. Interface and engine work: QWEN3.8
+FlashNext. Source checked for third-party content (SBOM) by SCANOSS. The nuclide
+data comes from published reference tables (BIPM-5 "Table of Radionuclides",
+ICRP); it is stored locally in `schemes_bipm.json`, `bipm_extra.py` and
+`nuclide_schemes*.py`. These are the values themselves (half-lives, branches,
+gamma energies, intensities) named by their source — every nuclide names its
+volume of **BIPM-5 'Table of Radionuclides' (V1 2001 … V8 2013)**. No sentences
+from those volumes are quoted: the text under a scheme page and the description
+lines in the data files are written here from the data fields. Check the current
+terms of use of the reference tables before republishing the data files on their
+own.
+
+> This software is a private, non-commercial hobby project and is provided
+> 'as is', without warranty of any kind. Use at your own risk. The author is not
+> liable for any damages arising from its use.

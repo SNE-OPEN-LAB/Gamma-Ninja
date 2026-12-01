@@ -1,0 +1,11 @@
+# Gamma-Ninja needs these three packages; tkinter comes with Python itself.
+#   python3 -m pip install -r requirements.txt     (macOS / Linux)
+#   py -3 -m pip install -r requirements.txt       (Windows)
+# If pip may not write into that Python (Homebrew: externally-managed-environment),
+# make an environment of this folder and install into it:
+#   python3 -m venv .venv
+#   .venv/bin/python -m pip install -r requirements.txt
+# README.txt / README.md hold the full command lists for Windows and macOS.
+matplotlib>=3.5
+numpy>=1.22
+Pillow>=9.0

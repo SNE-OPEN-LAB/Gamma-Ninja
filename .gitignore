@@ -1,0 +1,24 @@
+# INPUT/ and OUTPUT/ are part of the release: the example spectra (sample +
+# background) and the result pages of a finished run go to GitHub with the code.
+# Only if the result PDFs ever make the history too heavy, uncomment the next line:
+# OUTPUT/*.pdf
+
+# window cache, log and local preferences
+gui/_preview/
+gui/app.log
+gui/gui_settings.json
+gui/__pycache__/
+__pycache__/
+App_Hinweise.txt
+*.pyc
+
+# system litter
+.DS_Store
+Thumbs.db
+
+# secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key

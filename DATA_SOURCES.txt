@@ -1,0 +1,81 @@
+DATA SOURCES AND ATTRIBUTION
+===========================
+Gamma-Ninja V0.22 - the code of this folder is MIT (see LICENSE). The numbers
+in the data files are reference values and are attributed here.
+
+1) BIPM-5 "Table of Radionuclides" (Monographie BIPM-5, volumes 1-8)
+   Published by the Bureau International des Poids et Mesures (BIPM) on behalf
+   of the Consultative Committee for Ionizing Radiation (CCRI) of the CIPM.
+
+     Volume   Year    Nuclides in this app
+     V1       2001    42
+     V2       2004    29
+     V3       2006    26
+     V4       2008    31
+     V5       2009    17
+     V6       2011    19
+     V7       2012    23
+     V8       2013    21
+     total                  208
+
+   Every nuclide in schemes_bipm.json names the volume its data came from
+   ("source": {"vol": "V1" ... "V8"} together with the file name of that
+   volume), so the attribution travels with the data.
+
+   License: the BIPM follows an open-access policy; unless stated otherwise
+   its material is licensed under Creative Commons Attribution 4.0
+   International (CC BY 4.0). Older BIPM pages named CC BY 3.0 IGO for this
+   series. The essential condition of both is attribution.
+
+   Attribution to be kept when these data are used or shared:
+     "Half-lives, decay branches, gamma energies and gamma intensities in
+      Gamma-Ninja are taken from the BIPM - Table of Radionuclides
+      (Monographie BIPM-5, volumes 1-8), BIPM, Bureau International des Poids
+      et Mesures, published on behalf of the Consultative Committee for
+      Ionizing Radiation (CCRI) of the CIPM."
+
+   No endorsement: nothing in this project suggests that the BIPM endorses
+   Gamma-Ninja, its author or its use of the data.
+
+   Names and marks: the name "BIPM", its acronym and its logo are legally
+   protected. This project mentions the name and the series title as a source
+   citation only. No BIPM logo or mark is used in the code, the icons
+   (AppIcon/ holds our own icons) or the app bundle.
+
+2) Other sources
+   Scheme entries in nuclide_schemes.py and nuclide_schemes_icrp.py were built
+   from the literature kept in Literatur/ (ICRP-38, R. L. Heath, "Compilation
+   of Gamma-Ray Spectra and Related Nuclear Decay Data", and a level scheme
+   supplied by hand in Literatur/Lu176.jpg). Those entries name their source in
+   their "source" field and in the header comment of the file.
+
+3) Text
+   Sentences shown under a decay-scheme page and the description fields in the
+   data files are written in this project from the data fields themselves. No
+   sentences from the reference volumes are quoted. Values, names of editors
+   and the citation footnotes of the tables are kept in the "parents" and
+   "production" fields, because naming the source is part of the license terms.
+
+4) Material of third parties inside the volumes
+   Where the volumes themselves carry material of third parties, the rights for
+   that material are not granted by the BIPM and have to be cleared separately.
+   This app stores numerical values and source citations, no figures, tables or
+   page images from the volumes.
+
+5) Before you redistribute the data files on their own
+   Keep this file, the "source"/"vol" fields and the attribution sentence above
+   with the data. Volumes 1-8 can carry additional or different conditions for
+   particular material; the BIPM states that checking this is the user's
+   responsibility and recommends contacting the BIPM in doubtful cases, in
+   particular before commercial use. Check the copyright notice printed in the
+   PDF of the volume you use.
+
+6) The example spectra in INPUT/ (measured here, not a published data set)
+   sample.csv and background.csv are two measurements made by the author: a
+   NORM sample and its background. NORM = Naturally Occurring Radioactive
+   Material - material whose radioactivity comes from radionuclides that are
+   present in nature anyway (the U-238 and U-235 chains, the Th-232 chain,
+   K-40). The example is a Th-232 series spectrum, so no artificial nuclide is
+   involved and no activity value of any kind is claimed for it. It is included
+   only so that the app can be started and checked with a real spectrum. The
+   numbers the app compares against still come from the reference works above.

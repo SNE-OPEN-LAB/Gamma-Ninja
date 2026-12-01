@@ -1,0 +1,3012 @@
+#!/usr/bin/env python3
+"""
+hard_subtract_gui.py - graphical interface for hard_subtract.py
+
+Usage:
+  1. Put the spectra into the INPUT folder. Any two .csv files work - the one
+     with more total counts is used as the sample, the other as the background
+     ("Swap roles" reverses that). Names sample.csv / background.csv (case
+     insensitive) still decide the roles. Button "Open INPUT folder".
+  2. Pick a decay chain (none / Th232 / U238 / U235, variant selectable).
+  3. Pick single nuclides in the list (multi-select with Ctrl/Shift).
+  4. Smoothing: 5, 15, 30, 45, 60, 120 or none.
+  5. Plot ranges: default 0-1000 / 1000-2000 / 2000-3000 keV, custom ranges
+     can be added, unwanted ones removed. "Log-scale views" (same section)
+     adds one extra PDF page per view - the full range and every range listed
+     - with a logarithmic counts axis; the linear pages stay as they are.
+  6. "Run analysis" - result: PDF in the OUTPUT folder (opened right away),
+     preview of the PDF pages in the window, log below it.
+  6b. "Auto Detect" (next to "Run analysis") - no entry needed anywhere: the
+      engine lists every local maximum of the net spectrum (net counts smoothed
+      with 30 bins), numbers them NA1, NA2, NA3 ..., marks them in the spectrum
+      plot and works through them in a fixed order: first every NA peak against
+      the decay chains (a series is a fingerprint) - a peak score above 70 is a
+      chain match, below it the peak reads "no chain match found" - and only
+      then the peaks the chains did not explain, one by one, against the single
+      nuclides (again score above 70). No calibration, no ROI, no FWHM
+      evaluation, no fit: Auto Detect indicates and selects nothing. Its tables
+      go into the result PDF ("Auto Detect 1..4", 3b for the patterns) and into
+      OUTPUT/auto_detect.csv; the panel lists the candidates and "use" puts one
+      of them into sections 2 and 3 for a normal analysis.
+
+The engine (hard_subtract.py) is called unchanged; all interactive
+console prompts are replaced by the values from this form.
+"""
+
+from __future__ import annotations
+
+import builtins
+import importlib.util
+import io
+import json
+import os
+import re
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from typing import Any, Dict, List, Optional, Tuple
+
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+from PIL import Image, ImageChops, ImageFilter, ImageTk
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+ENGINE_PATH = os.path.join(ROOT, "hard_subtract.py")
+INPUT_DIR = os.path.join(ROOT, "INPUT")
+OUTPUT_DIR = os.path.join(ROOT, "OUTPUT")
+PREVIEW_DIR = os.path.join(HERE, "_preview")
+# ReadMe as plain text, opened inside the window (Help > ReadMe). It sits next
+# to the program so it travels with the project folder.
+README_PATH = os.path.join(ROOT, "README.txt")
+
+# Running version of the app, shown small in the bottom-right corner of the
+# window and in the ReadMe window. Every further change of the interface gets the
+# next number: 0.1 -> 0.2 -> 0.3 ... (a bigger change bumps the whole number).
+# The matching note for each number is kept in the development diary
+# (App_Hinweise.txt, German), which stays out of this repository.
+APP_VERSION = "0.22"
+APP_VERSION_LABEL = f"V{APP_VERSION}"
+
+# Quality of the page preview inside the window. The pages are exported clearly
+# bigger than the preview area and then scaled down with LANCZOS plus a light
+# unsharp mask: Tk shows an image one pixel per screen point, so on a Retina /
+# scaled display every preview pixel is enlarged again - a plain 1:1 export looks
+# soft and the small plot text turns pixelated.
+PREVIEW_DPI = 175
+PREVIEW_SHARPEN_RADIUS = 1.3
+PREVIEW_SHARPEN_PERCENT = 85
+PREVIEW_SHARPEN_THRESHOLD = 2
+
+# Preview zoom and the "Full size" window. One preview pixel per screen point is
+# a hard limit of Tk, so the only way to give a page more preview pixels is to
+# give the page more screen points: the "Full size" window uses the whole screen
+# (about 1.7 times the field in the window) and the zoom levels show a part of
+# the page taken from the full export instead of squeezing the whole page into
+# the field. The export is generated with PREVIEW_ZOOM_1TO1 times the width of
+# the preview field, so that this zoom level uses one export pixel per preview
+# pixel (no interpolation at all).
+PREVIEW_ZOOM_STEPS = ("Fit", "150 %", "200 %", "300 %")
+PREVIEW_ZOOM_FACTORS = {"Fit": 0.0, "150 %": 1.5, "200 %": 2.0, "300 %": 3.0}
+PREVIEW_ZOOM_1TO1 = 2.6
+PREVIEW_DPI_MAX = 320
+PREVIEW_MAX_PIXEL_HEIGHT = 3200   # ceiling for very tall pages (report pages)
+# A Tk picture also decides how much space its widget asks for. If the preview
+# picture were as big as its field, the field would ask for a little more at
+# every render and would slowly push the log out of the window - the picture
+# therefore stays PREVIEW_FIELD_MARGIN points smaller than the field.
+PREVIEW_FIELD_MARGIN = 16
+PREVIEW_SCROLL_BAR = 17       # width/height of the pan scrollbars
+PREVIEW_PAN_STEP = 0.06       # one mouse wheel click, in fractions of the page
+WHEEL_FORM_STEP_PX = 30       # one wheel click over the form: how far it moves
+SETTINGS_PATH = os.path.join(HERE, "gui_settings.json")
+# Two image sets are kept in AppIcon/: the current one first, the older one as a
+# fallback. So the window works even if only the older picture is present.
+HEADER_PATHS = (os.path.join(ROOT, "AppIcon", "SNE_BANNER.jpg"),
+                os.path.join(ROOT, "AppIcon", "HEADER.png"))
+# Page mark (PDF page and its preview in the output window): dark output gets
+# the dark artwork with the bright motif, light output gets the white artwork
+# SNE_LOGO_W.jpg with the purple motif - a dark seal on a white page reads as a
+# black blotch. Both variants are shown at the same size on the page.
+# A bigger original is picked up automatically: put SNE_LOGO_HD.png (dark) or
+# SNE_LOGO_W_HD.png (light) into AppIcon - same picture, more pixels - and the
+# page mark is drawn from that one. The seal is a picture, so a sharper source
+# is the only way to get more real detail into the PDF; both names are also
+# accepted for the dark/light fallbacks.
+LOGO_PATHS_DARK = (os.path.join(ROOT, "AppIcon", "SNE_LOGO_HD.png"),
+                   os.path.join(ROOT, "AppIcon", "SNE_LOGO.png"),
+                   os.path.join(ROOT, "AppIcon", "ICON.png"))
+LOGO_PATHS_LIGHT = (os.path.join(ROOT, "AppIcon", "SNE_LOGO_W_HD.png"),
+                    os.path.join(ROOT, "AppIcon", "SNE_LOGO_W.jpg"),
+                    os.path.join(ROOT, "AppIcon", "SNE_LOGO.png"),
+                    os.path.join(ROOT, "AppIcon", "ICON.png"))
+HEADER_PATH = next((p for p in HEADER_PATHS if os.path.isfile(p)), HEADER_PATHS[0])
+LOGO_PATH_DARK = next((p for p in LOGO_PATHS_DARK if os.path.isfile(p)), LOGO_PATHS_DARK[0])
+LOGO_PATH_LIGHT = next((p for p in LOGO_PATHS_LIGHT if os.path.isfile(p)), LOGO_PATHS_LIGHT[0])
+LOGO_PATH = LOGO_PATH_DARK          # kept: the check tools name this one
+
+# Title banner at the top of the window (AppIcon/SNE_BANNER.jpg, 3009x640, 4.7:1
+# - seal on the left, word mark right of it). The picture is used whole, nothing
+# of it is cut away. The height grows a little with the window width but stays a
+# compact strip; the short description fills the space right of the picture.
+HEADER_DIVISOR = 18
+HEADER_MIN_H = 40
+HEADER_MAX_H = 72
+HEADER_CACHE_MAX = 24
+
+# Short description of the app, shown in the free space right of the banner
+# artwork (same strip, above the output window). Kept as constants so the
+# wording can be changed in one place.
+HEADER_CAPTION_TITLE = "Razorblade fast gamma spectra analysis tool"
+HEADER_CAPTION_BODY = (
+    "a) hard background subtraction from the sample    "
+    "b) fast analysis of the usual suspects: decay chains and single nuclides\n"
+    "INSTRUCTION: both spectra have to be placed in the INPUT folder"
+)
+HEADER_CAPTION_TITLE_FONT = ("Helvetica", 10, "bold")
+HEADER_CAPTION_BODY_FONT = ("Helvetica", 9)
+HEADER_CAPTION_PAD = 14          # gap between the banner image and the text
+HEADER_CAPTION_MIN_WRAP = 280    # narrowest text column before it stops shrinking
+HEADER_CAPTION_MAX_WRAP = 820
+
+# Small mark at the top left of every PDF page (and of the preview pages).
+# "badge"  : the artwork as a round seal, corners cut away - reads like a seal
+# "cutout" : the flat dark background of the artwork dissolved, only the motif
+# The mark is a circle now, so the corner radius is a full half of the size.
+PDF_LOGO_STYLE = "badge"
+# 0.095: clearly smaller than the 0.105 of the first V0.9 attempt and still a
+# little larger than the old 0.09 (44.5 pt = 15.7 mm on a 468 pt page). Checked
+# page by page on dark and light output: the seal keeps at least 1 mm clear of
+# the page title on the zoom pages, and on the gamma line overview sheet the
+# text columns start below the seal - see save_lines_overview in hard_subtract.py.
+# Dark artwork (SNE_LOGO.png) and light artwork (SNE_LOGO_W.jpg) are stamped at
+# this one fraction, so light and dark PDF pages show the seal equally big.
+PDF_LOGO_FRACTION = 0.095     # mark height as a fraction of the page height
+PDF_LOGO_MARGIN = 0.004       # distance to the page edge, in page fractions
+PDF_LOGO_ALPHA = 0.92
+PDF_LOGO_CORNER = 0.5         # badge corner radius, fraction of the mark size
+# The seal is a picture, so its sharpness in the PDF depends on two things: how
+# many pixels a page is written with, and which filter shrinks the artwork down
+# to that size. 400 dpi gives the seal about 245 pixels (a printed page needs
+# 300 dpi, so there is room left to zoom in the viewer), and lanczos shrinks
+# the 546 px artwork without the staircase that plain sampling produces. The
+# page itself is vector graphics, so only the seal grows in bytes: a page costs
+# about 65 kB more than before, the page size in points stays untouched.
+PDF_PAGE_DPI = 400            # dpi used when a page is written into the PDF
+PDF_LOGO_INTERPOLATION = "lanczos"
+# How much of the flat outer area is cut away around the page mark before it is
+# used as a round seal (28 = the artwork with its glow, 6 = a little air around
+# it). Only the page mark is trimmed - the window banner is always shown whole.
+LOGO_TRIM_THRESHOLD = 28
+LOGO_TRIM_PAD = 6
+
+# Window palettes. Dark mode mirrors the window (white -> black, black text ->
+# white) and is passed to the engine as --dark so the PDF/plots mirror as well.
+THEME_LIGHT = {
+    "panel": "#ececec", "bg": "#ffffff", "field": "#ffffff", "border": "#b8b8b8",
+    "fg": "#111111", "muted": "#555555", "accent": "#1f77b4", "button": "#e2e2e2",
+    "select": "#d5e6f7", "preview": "#f2f2f2", "preview_frame": "#ffffff",
+    "log_bg": "#ffffff", "log_fg": "#111111", "trough": "#d8d8d8",
+    "ok_text": "#1a4a8a", "warn_text": "#b00020",
+}
+THEME_DARK = {
+    "panel": "#1e1e1e", "bg": "#101010", "field": "#161616", "border": "#4a4a4a",
+    "fg": "#f2f2f2", "muted": "#c0c0c0", "accent": "#90ee90", "button": "#2c2c2c",
+    "select": "#28425c", "preview": "#000000", "preview_frame": "#101010",
+    "log_bg": "#000000", "log_fg": "#ffffff", "trough": "#101010",
+    "ok_text": "#1a4a8a", "warn_text": "#b00020",
+}
+# Light output mode, but the macOS window itself is drawn in dark appearance
+# (aqua system colours): the lists, the log and the empty areas beside the form
+# then follow the dark window - dark grey fields with white text - instead of
+# forcing white boxes with dark grey text on it. The page preview (the "output
+# window") is deliberately NOT listed here and stays light, as before.
+THEME_LIGHT_ON_DARK_WINDOW = {
+    "panel": "#1e1e1e", "bg": "#1e1e1e", "field": "#2b2b2b", "border": "#4a4a4a",
+    "fg": "#f2f2f2", "muted": "#c8c8c8", "select": "#2f5f8f",
+    "log_bg": "#242424", "log_fg": "#f2f2f2",
+    "ok_text": "#8ec7ff", "warn_text": "#ff8f86",
+}
+
+# Buttons in dark output mode: they keep the look of the light mode buttons and
+# do not mirror the dark palette.
+# Reason for the earlier bulky look: dark output restyles the window with the
+# 'clam' theme (aqua, the macOS look of light mode, cannot be recoloured), and
+# the clam defaults give a 2 px bevel, 5 px padding and a face in the colour of
+# the panel - only a grey frame stays visible. Now: 1 px outline, the inner
+# padding of the native buttons and a face that reads as a button.
+# Measured on the native buttons ('Open INPUT folder'): aqua 155 x 28 px,
+# these settings 153 x 28 px.
+DARK_BUTTON_STYLE = "auto"     # "auto" = like the buttons of light mode (see below),
+                               # or force "native" (grey face) / "light" (bright face)
+DARK_BUTTON_PADDING = (16, 3)  # left/right, top/bottom - the metrics of the native buttons
+DARK_BUTTON_COLORS: Dict[str, Dict[str, str]] = {
+    # macOS draws the window dark: there the light mode buttons are grey with white text.
+    "native": {"face": "#4a4a4a", "text": "#ffffff", "edge": "#6f6f6f",
+               "hover": "#585858", "pressed": "#383838",
+               "off_face": "#2c2c2c", "off_text": "#858585"},
+    # macOS draws the window light: there the light mode buttons are bright with dark text.
+    "light":  {"face": "#e4e4e4", "text": "#111111", "edge": "#a9a9a9",
+               "hover": "#f2f2f2", "pressed": "#d0d0d0",
+               "off_face": "#c8c8c8", "off_text": "#858585"},
+}
+
+
+def window_shows_dark(root: "tk.Misc") -> bool:
+    """True when macOS draws the window itself in dark appearance (aqua colours)."""
+    try:
+        raw = root.tk.call("winfo", "rgb", str(root), "systemWindowBackgroundColor")
+        red, green, blue = (int(value) for value in str(raw).split())
+    except (tk.TclError, ValueError):
+        return False
+    return (red + green + blue) / 3.0 < 32768.0
+
+
+COMPTON_MODES = ("robust", "sensitive")
+
+
+def trim_uniform_border(image: "Image.Image", threshold: int = LOGO_TRIM_THRESHOLD,
+                        pad: int = LOGO_TRIM_PAD) -> "Image.Image":
+    """Cut the flat empty area around an artwork away.
+
+    The border colour is the middle value of the four corners; a row or column
+    belongs to the artwork only if several of its pixels clearly differ from
+    that colour, so JPEG noise and a soft glow do not defeat the cut. A small
+    pad keeps a little air around the artwork. The picture is returned
+    unchanged when there is nothing to cut.
+    """
+    rgb = image.convert("RGB")
+    wide, high = rgb.size
+    pad = max(0, int(round(pad * min(wide, high) / 640.0)))   # same air at any size
+    corners = [rgb.getpixel((x, y))
+               for x in (2, wide - 3) for y in (2, high - 3)]
+    border = tuple(sorted(c[i] for c in corners)[len(corners) // 2] for i in range(3))
+    diff = ImageChops.difference(rgb, Image.new("RGB", rgb.size, border)).convert("L")
+    mask = diff.point(lambda v: 255 if v > threshold else 0)
+    data = mask.tobytes()                      # one byte per pixel, 0 or 255
+    min_hits = 255 * 3
+    rows = [y for y in range(high) if sum(data[y * wide:(y + 1) * wide]) >= min_hits]
+    if not rows:
+        return image
+    top, bottom = rows[0], rows[-1]
+    cols = [x for x in range(wide)
+            if sum(data[y * wide + x] for y in range(top, bottom + 1)) >= min_hits]
+    if not cols:
+        return image
+    left, right = cols[0], cols[-1]
+    box = (max(0, left - pad), max(0, top - pad),
+           min(wide, right + 1 + pad), min(high, bottom + 1 + pad))
+    if box == (0, 0, wide, high):
+        return image
+    return image.crop(box)
+
+
+def rounded_logo(image: "Image.Image") -> "Image.Image":
+    """Round the corners of the mark so it looks like a badge, not a sticker."""
+    from PIL import ImageDraw, ImageFilter
+    radius = int(min(image.size) * PDF_LOGO_CORNER)
+    mask = Image.new("L", image.size, 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rounded_rectangle([0, 0, image.size[0] - 1, image.size[1] - 1], radius=radius, fill=255)
+    # 555 = the height of the artwork as it ships; the soft edge stays in the
+    # same proportion when a bigger original is used.
+    mask = mask.filter(ImageFilter.GaussianBlur(max(1.0, 1.2 * min(image.size) / 555.0)))
+    alpha = Image.composite(image.getchannel("A"), Image.new("L", image.size, 0), mask)
+    mark = image.copy()
+    mark.putalpha(alpha)
+    return mark
+
+
+def cutout_logo(image: "Image.Image") -> "Image.Image":
+    """Make the flat dark background of the artwork transparent.
+
+    The background level is read from the four corners, so a replaced ICON.png is
+    handled without new colour values. Very dark artwork parts stay partly visible.
+    """
+    gray = image.convert("L")
+    wide, high = gray.size
+    corners = [gray.getpixel((x, y))
+               for x in (2, wide - 3) for y in (2, high - 3)]
+    low = max(corners) + 6              # everything at or below this is background
+    high_level = low + 40
+    def fade(value: int) -> int:
+        if value <= low:
+            return 0
+        if value >= high_level:
+            return 255
+        return int(255 * ((value - low) / float(high_level - low)) ** 0.7)
+    from PIL import ImageChops
+    alpha = ImageChops.multiply(gray.point(fade), image.getchannel("A"))
+    mark = image.copy()
+    mark.putalpha(alpha)
+    return mark
+
+
+SMOOTH_CHOICES: List[Optional[int]] = [5, 15, 30, 45, 60, 120]
+DEFAULT_SMOOTH: Optional[int] = 30
+DEFAULT_RANGES: List[Tuple[float, float]] = [(0.0, 1000.0), (1000.0, 2000.0), (2000.0, 3000.0)]
+MAX_LOG_CHARS = 120_000
+
+# Chain heads without gamma lines of their own (their NUCLIDES entry lists
+# daughter lines only) - not offered as single nuclides in the GUI.
+SINGLE_NUCLIDE_EXCLUDE = ("th232", "u238")
+# Reference entries that are X-ray lines (not gamma lines) - labelled so the
+# list is not mistaken for a nuclide's gamma emission.
+REFERENCE_TAGS = {"lux": "Lu K X-rays"}
+
+# What the engine does with every nuclide selected in section 3 (panel "3b").
+#   full    : peak search + ROI/FWHM, and its peaks correct the energy axis
+#   roi     : peak search + ROI/FWHM, but the axis is NOT calibrated with it
+#   overlay : the lines are only drawn as an overlay (no peak search, no ROI)
+# Default without a decay chain: full. With a decay chain: overlay (the chain
+# calibrates the axis). A nuclide only calibrates when ROI/FWHM is on too -
+# an anchor needs a measured peak.
+NUCLIDE_ROLE_CHOICES = ("full", "roi", "overlay")
+
+# The two chem-sptd uranium variants may be analysed in one run (chemically separated
+# sample: both series are present, together they anchor the energy axis).
+COMBINABLE_CHAINS = ("u238", "u235")
+COMBINE_VARIANT = "chemsptd"
+# How many suggestions the auto mode lists in the window (engine cap: 26).
+AUTO_VARIANT_COUNT = 4
+NUCLIDE_ROLE_LABELS_EN = {
+    "full": "calibrates + ROI/FWHM",
+    "roi": "ROI/FWHM only",
+    "overlay": "overlay only",
+}
+
+
+MONO_FONT = ("Menlo", 10)
+UI_FONT = ("Helvetica", 11)
+
+
+# ---------------------------------------------------------------------------
+# Engine hook
+# ---------------------------------------------------------------------------
+
+def load_engine():
+    if not os.path.isfile(ENGINE_PATH):
+        raise SystemExit(f"Engine not found: {ENGINE_PATH}")
+    spec = importlib.util.spec_from_file_location("hard_subtract_engine", ENGINE_PATH)
+    if spec is None or spec.loader is None:
+        raise SystemExit("Engine could not be loaded.")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["hard_subtract_engine"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class QueueStream:
+    """Engine stdout/stderr of a run -> log queue (no widget access)."""
+
+    def __init__(self, put) -> None:
+        self._put = put
+        self._buf = ""
+
+    def write(self, text: str) -> int:
+        if not text:
+            return 0
+        self._buf += text
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            self._put(("log", line))
+        return len(text)
+
+    def flush(self) -> None:
+        if self._buf:
+            self._put(("log", self._buf))
+            self._buf = ""
+
+    def isatty(self) -> bool:
+        return False
+
+
+def page_label(fig, index: int) -> str:
+    """Readable name of a PDF/preview page, as far as the figure allows."""
+    try:
+        for ax in getattr(fig, "axes", []):
+            # Der Plot-Titel steht links ueber dem Spektrum (loc="left"); dann
+            # sitzt er im linken Titel-Kuenstler und ax.get_title() ist leer.
+            title = ""
+            for cand in (ax.get_title(), getattr(ax, "_left_title", None),
+                         getattr(ax, "_right_title", None)):
+                txt = str(getattr(cand, "get_text", lambda: cand)() or "").strip()
+                if txt:
+                    title = txt
+                    break
+            if title:
+                first = title.split("\n")[0].strip()
+                if first.lower().startswith("auto detect"):
+                    # Table pages of Auto Detect: the block name plus its own
+                    # page marker is the whole title - no range note, no zoom.
+                    return first if len(first) <= 70 else first[:67] + "..."
+                base = first.split("  (")[0].strip() or first
+                match = re.search(r"\[Zoom [^\]]*\]", first)
+                if match and "[Zoom" not in base:
+                    base = f"{base}  {match.group(0)}"
+                if "[Zoom" not in base and not base.lower().startswith("auto detect"):
+                    # Table pages of Auto Detect show no spectrum, so the range
+                    # note would be wrong there.
+                    base += " (full range)"
+                # Log pages carry the same title as their linear twin plus the
+                # log marker - without it the two pages look identical in the
+                # page list.
+                log_match = re.search(r"\[log[^\]]*\]", first, flags=re.IGNORECASE)
+                if log_match and "[log" not in base.lower():
+                    base = f"{base}  {log_match.group(0)}"
+                if len(base) > 58:
+                    base = base[:55] + "..."
+                return base
+        for ax in getattr(fig, "axes", []):
+            for artist in getattr(ax, "texts", []):
+                text = str(artist.get_text() or "").strip()
+                if text.startswith("Gamma line overview"):
+                    # The overview can span several pages - keep that visible in
+                    # the page list so the pages are tellable apart.
+                    mark = re.search(r"\(page \d+/\d+\)", text)
+                    return ("Line overview (chains + reference nuclides)"
+                            + (f"  {mark.group(0)}" if mark else ""))
+                if text.startswith("Decay chain scheme"):
+                    return "Decay-chain scheme page"
+                if text.startswith("Decay scheme:"):
+                    return "Nuclide decay-scheme page"
+                if text.startswith("Console report"):
+                    mark = re.search(r"\(page \d+/\d+\)", text)
+                    return ("Console report"
+                            + (f"  {mark.group(0)}" if mark else ""))
+    except Exception:
+        pass
+    return f"Page {index}"
+
+
+# ---------------------------------------------------------------------------
+# Interface
+# ---------------------------------------------------------------------------
+
+def _sharpen_preview(image: Image.Image) -> Image.Image:
+    """Light unsharp mask after the downscale - brings the thin plot lines and the
+    small annotation text back, which the preview area always softens a little."""
+    try:
+        return image.filter(ImageFilter.UnsharpMask(
+            radius=PREVIEW_SHARPEN_RADIUS,
+            percent=PREVIEW_SHARPEN_PERCENT,
+            threshold=PREVIEW_SHARPEN_THRESHOLD))
+    except Exception:
+        return image
+
+
+def _preview_view(image: Image.Image, viewport_w: int, viewport_h: int,
+                  zoom: float, centre_x: float, centre_y: float):
+    """Cut the part of a page that a preview shows and report that part.
+
+    zoom 0 keeps the whole page inside the preview field: the page is scaled down
+    to the field but keeps its own proportions, so there may be free stripes at
+    the sides - the page is never stretched.
+
+    1.5 / 2 / 3 fill the field completely and take the shown part from the full
+    export, so the visible part gets more picture points instead of being
+    squeezed - the rest of the page is reached with the scrollbars, by dragging
+    or with the mouse wheel. The shown part always has the proportions of the
+    field, so nothing is distorted either.
+
+    Returns the image for the preview and the fractions (left, top, right,
+    bottom) of the page that are visible, used to place the scrollbars.
+    """
+    width, height = image.size
+    fit = min(viewport_w / max(1, width), viewport_h / max(1, height))
+    if zoom <= 0.0:
+        out = image.resize((max(1, int(round(width * fit))),
+                            max(1, int(round(height * fit)))), Image.LANCZOS)
+        if fit < 1.0:
+            out = _sharpen_preview(out)
+        return out, (0.0, 0.0, 1.0, 1.0)
+    cover = max(viewport_w / max(1, width), viewport_h / max(1, height))
+    scale = max(zoom * fit, cover)          # small zooms can not show more than the page
+    crop_w = min(width, max(1, int(round(viewport_w / scale))))
+    crop_h = min(height, max(1, int(round(viewport_h / scale))))
+    left = max(0, min(int(round(centre_x * width - crop_w / 2.0)), width - crop_w))
+    top = max(0, min(int(round(centre_y * height - crop_h / 2.0)), height - crop_h))
+    out = image.crop((left, top, left + crop_w, top + crop_h))
+    if out.size != (viewport_w, viewport_h):
+        out = out.resize((viewport_w, viewport_h), Image.LANCZOS)
+    if crop_w >= viewport_w and crop_h >= viewport_h:
+        out = _sharpen_preview(out)     # downscaled: bring the thin lines back
+    return out, (left / width, top / height,
+                 (left + crop_w) / width, (top + crop_h) / height)
+
+
+def preview_dpi_for(fig, viewport_px: int) -> int:
+    """Export resolution of one preview page, in dpi.
+
+    Enough picture points that PREVIEW_ZOOM_1TO1 is a 1:1 zoom for the width of
+    the preview field, but never more than PREVIEW_DPI_MAX (320 dpi is about
+    3840 points for a 12 inch page) and never less than PREVIEW_DPI. Very tall
+    pages are limited by PREVIEW_MAX_PIXEL_HEIGHT instead.
+    """
+    try:
+        width_in, height_in = (float(v) for v in fig.get_size_inches())
+    except Exception:
+        width_in, height_in = 12.0, 6.5
+    if width_in < 0.5 or height_in < 0.5:
+        width_in, height_in = 12.0, 6.5
+    dpi = int(round(max(600, viewport_px) * PREVIEW_ZOOM_1TO1 / width_in))
+    dpi = min(dpi, PREVIEW_DPI_MAX)
+    if height_in * dpi > PREVIEW_MAX_PIXEL_HEIGHT:      # very tall pages stay affordable
+        dpi = int(PREVIEW_MAX_PIXEL_HEIGHT / height_in)
+    return max(PREVIEW_DPI, dpi)
+
+
+class GammaGui:
+    def __init__(self) -> None:
+        os.chdir(ROOT)
+        self.engine = load_engine()
+        self.root = tk.Tk()
+        self.root.title("Gamma-Ninja")
+        self.root.geometry("1220x820")
+        self.root.minsize(1050, 700)
+        self.startup_width = 1220      # width used for the first banner draw
+        try:
+            self.root.option_add("*Font", UI_FONT)
+        except Exception:
+            pass
+
+        self.native_dark = window_shows_dark(self.root)
+
+        self.queue: "queue.Queue[Tuple[str, object]]" = queue.Queue()
+        self.worker: Optional[threading.Thread] = None
+        self.pages: List[Tuple[str, str]] = []          # (png path, page title)
+        self.current_page = 0
+        self.photo: Optional[ImageTk.PhotoImage] = None
+        self.fit_job: Optional[str] = None
+        # Preview views: the field in the window and, when opened, the "Full
+        # size" window. Each one carries its own zoom and pan position.
+        self.full_view: Optional[Dict[str, object]] = None
+        # ReadMe window (Help > ReadMe), kept as one window: {top, text, muted}
+        self.readme_view: Optional[Dict[str, object]] = None
+        self.preview_target_px = 900     # plain copy for the worker thread
+        self.src_path: Optional[str] = None
+        self.src_img = None              # current page as PIL image (RGB)
+        self.preview_zoom_choice = "Fit"
+        self.preview_zoom_choice_full = "Fit"
+        self.run_started = 0.0
+        self.pdf_path: Optional[str] = None
+        self.net_csv_path: Optional[str] = None
+        self.roi_csv_path: Optional[str] = None
+
+        # Selection states
+        self.chain_choices = self._chain_choices()
+        self.chain_var = tk.StringVar(value="none")
+        self.chain_variant_choice: Dict[str, str] = {}
+        self.variant_var = tk.StringVar(value="")
+        self.chain_extra_var = tk.BooleanVar(value=False)   # 2nd chem-sptd chain
+        # Auto Detect: candidates of the last run (A, B, C ...) and its peak inventory.
+        self.auto_csv_path: Optional[str] = None
+        self.smooth_var = tk.StringVar(value=str(DEFAULT_SMOOTH) if DEFAULT_SMOOTH else "none")
+        self.open_pdf_var = tk.BooleanVar(value=True)
+        self.compton_var = tk.BooleanVar(value=True)
+        self.compton_mode_var = tk.StringVar(value=COMPTON_MODES[0])
+        self.dark_var = tk.BooleanVar(value=True)     # dark output is the default look
+        self.chain_scheme_var = tk.BooleanVar(value=True)   # scheme page in the PDF
+        self.nuclide_scheme_var = tk.BooleanVar(value=True)  # decay scheme per nuclide
+        self.header_var = tk.BooleanVar(value=True)
+        self.pdf_logo_var = tk.BooleanVar(value=True)
+        self.pdf_logo_active = True      # plain copy: the worker thread must not read Tk
+        self.logo_src = None             # dark output artwork (pages are black)
+        self.logo_src_light = None       # light output artwork (pages are white)
+        self.logo_dark_output = True     # plain copy of dark_var, read while rendering
+        self.page_logo_menu = None
+        self.page_logo_menu_index = 3
+        self.header_src = None
+        self.header_photo = None
+        self.header_cache: Dict[int, Any] = {}
+        self.header_fit_job: Optional[str] = None
+        self.header_height = 0
+        self.header_frame = None
+        self.header_label = None
+        self.left_bar = None
+        self.left_bar_job = None
+        self.left_bar_shown = False
+        self.left_canvas_height = -1
+        self.header_caption = None
+        self.header_caption_title = None
+        self.header_caption_body = None
+        self.header_shown = False
+        self.header_menu = None
+        self.header_menu_index = 2
+        self.body_frame: Optional[ttk.Frame] = None
+        self.style = ttk.Style()
+        self.base_theme = self.style.theme_use()
+        self._label_fg: Dict[int, str] = {}
+        self.raw_log: List[Tuple[str, bool]] = []
+        self.nuc_filter_var = tk.StringVar(value="")
+        self.nuclide_master: List[Tuple[str, str]] = self._nuclide_master()
+        self.nuclide_selected: set = set()
+        self.nuclide_visible: List[str] = []
+        self.nuclide_roles: Dict[str, str] = {}        # key -> full / roi / overlay
+        self.nuclide_roles_touched: set = set()        # roles set by hand or by memory
+        self.nuc_role_vars: Dict[str, Tuple[tk.BooleanVar, tk.BooleanVar]] = {}
+        self.chain_extra_box = None
+        self.chain_extra_note = None
+        self.nuc_role_frame = None
+        self.nuc_role_note = None
+        self.nuc_role_status = None
+        self.ranges: List[Tuple[float, float]] = list(DEFAULT_RANGES)
+        self.log_plot_var = tk.BooleanVar(value=False)   # extra log-scale pages in the PDF
+        self.input_swap_var = tk.BooleanVar(value=False)   # reverse an automatic role guess
+        self.input_sample_path: Optional[str] = None
+        self.input_background_path: Optional[str] = None
+        self.swap_button = None
+        self.input_note = None
+        self.left_form = None
+        self.saved_geometry = ""     # window size from the preferences, if any
+
+        self._build_ui()
+        self._load_settings()
+        self._apply_header_state()
+        if self.header_src is None:
+            self._append_log("Title banner image not found: " + HEADER_PATH)
+        self.logo_src = self._load_logo_from(LOGO_PATHS_DARK)
+        self.logo_src_light = self._load_logo_from(LOGO_PATHS_LIGHT)
+        if self.logo_src is None and self.logo_src_light is None:
+            self.pdf_logo_var.set(False)
+            self._append_log("Page logo image not found: " + LOGO_PATH_DARK + " / " + LOGO_PATH_LIGHT)
+        elif self.logo_src_light is None:
+            self._append_log("Light output page logo not found: " + LOGO_PATH_LIGHT
+                             + " - using the dark artwork on white pages")
+        elif self.logo_src is None:
+            self._append_log("Dark output page logo not found: " + LOGO_PATH_DARK
+                             + " - using the white artwork on black pages")
+        self._update_header_menu()
+        self._update_page_logo_menu()
+        self._apply_theme()
+        self._refresh_nuclide_list()
+        self._refresh_range_list()
+        self._refresh_variant_ui()
+        self._refresh_input_labels()
+        self._fit_window_to_content()
+        self._append_log("Ready. Check the spectra in INPUT, then press 'Run analysis'.")
+
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.after(80, self._drain_queue)
+
+    # --- Helper data ---------------------------------------------------------
+
+    def _manual_chain_keys(self) -> List[str]:
+        """Chains the manual evaluation may use. A construct that only Auto Detect
+        works with (the merged U-238/U-235 pattern) is not offered here."""
+        func = getattr(self.engine, "manual_chain_keys", None)
+        if callable(func):
+            try:
+                return [str(k) for k in func()]
+            except Exception:
+                pass
+        skip = set(getattr(self.engine, "AUTO_ONLY_CHAIN_KEYS", ()) or ())
+        return [str(k) for k in self.engine.DECAY_CHAINS.keys() if str(k) not in skip]
+
+    def _chain_choices(self) -> List[Tuple[str, str, List[str]]]:
+        out: List[Tuple[str, str, List[str]]] = []
+        names_en = getattr(self.engine, "CHAIN_DISPLAY_NAMES_EN", {}) or {}
+        for key in sorted(self._manual_chain_keys()):
+            # English in the window (the console of the engine stays German).
+            display = names_en.get(key) or self.engine.CHAIN_DISPLAY_NAMES.get(key, self._symbol(key))
+            display = str(display).capitalize()
+            variants = list(self.engine.chain_variants(key)) or [""]
+            out.append((key, display, variants))
+        return out
+
+    def _symbol(self, key: object) -> str:
+        """Nuclide or chain key written as element symbol: bi214 -> Bi214,
+        th232 -> Th232, cs137 -> Cs137 (first letter upper, second letter lower)."""
+        func = getattr(self.engine, "nuclide_label", None)
+        if callable(func):
+            try:
+                return str(func(key))
+            except Exception:
+                pass
+        text = str(key or "").strip().lower()
+        return (text[:1].upper() + text[1:]) if text else ""
+
+    def _chain_membership(self) -> Dict[str, str]:
+        """Map a chain member nuclide to the decay chain it belongs to."""
+        out: Dict[str, str] = {}
+        manual_keys = set(self._manual_chain_keys())
+        for chain_key, variants in self.engine.DECAY_CHAINS.items():
+            if str(chain_key) not in manual_keys:
+                continue
+            for _variant, entries in variants.items():
+                for entry in entries:
+                    member = str(entry[0]).lower()
+                    out.setdefault(member, chain_key)
+        return out
+
+    def _nuclide_master(self) -> List[Tuple[str, str]]:
+        """Selectable single nuclides.
+
+        U238 and Th232 are left out on purpose: their entry in the engine only
+        carries lines of their daughters (Pb214, Bi214, Tl208, ...), the parent
+        itself emits nothing worth marking - so a 'U238' tick would only draw
+        ghosts. Those daughter nuclides are listed here instead (tagged with
+        their series); the series as a whole is selected in section 2.
+        """
+        member_of = self._chain_membership()
+        own_rows: List[Tuple[str, str]] = []
+        member_rows: List[Tuple[str, str]] = []
+        for key in sorted(self.engine.NUCLIDES.keys(), key=str.lower):
+            if key in SINGLE_NUCLIDE_EXCLUDE:
+                continue
+            energies = [float(e) for e in self.engine.NUCLIDES[key]]
+            amps = self.engine.NUCLIDE_RELAMP.get(key) if hasattr(self.engine, "NUCLIDE_RELAMP") else None
+            extra = len(energies) - 1
+            tail = f"  (+{extra} lines)" if extra > 0 else ""
+            if amps:
+                strongest = max(amps, key=lambda pair: float(pair[1]))[0]
+                label = f"{self._symbol(key):8s} {strongest:8.1f} keV{tail}"
+            else:
+                shown = ", ".join(f"{e:.1f}" for e in energies[:2])
+                label = f"{self._symbol(key):8s} {shown:>8s} keV{tail}"
+            tag = REFERENCE_TAGS.get(key)
+            if tag:
+                label += f"  [{tag}]"
+            if key in member_of:
+                label += f"  [{self._symbol(member_of[key])} series]"
+                member_rows.append((key, label))
+            elif key in set(self._manual_chain_keys()):
+                label += "  [chain head]"
+                own_rows.append((key, label))
+            else:
+                own_rows.append((key, label))
+        return own_rows + member_rows
+
+    # --- Layout -------------------------------------------------------------
+
+    def _build_ui(self) -> None:
+        self._build_menu()
+
+        pal = self._palette()
+
+        # Title banner across the very top, then the two-column body below it.
+        self._build_header()
+
+        body = ttk.Frame(self.root)
+        self.body_frame = body
+        body.pack(fill="both", expand=True)
+
+        # Left column: the form. Its scrollbar sits on the LEFT so it clearly belongs
+        # to the form and not to the output area next to it.
+        self.left_canvas = tk.Canvas(body, width=430, highlightthickness=0, bg=pal["bg"])
+        left_bar = ttk.Scrollbar(body, orient="vertical", command=self.left_canvas.yview)
+        self.left_bar = left_bar
+        left = ttk.Frame(self.left_canvas)
+        self.left_form = left
+        self.left_win = self.left_canvas.create_window((0, 0), window=left, anchor="nw")
+        left.bind("<Configure>", lambda e: self.left_canvas.configure(scrollregion=self.left_canvas.bbox("all")))
+        self.left_canvas.bind("<Configure>", self._on_left_canvas_configure)
+        self.left_canvas.configure(yscrollcommand=left_bar.set)
+        self.left_canvas.pack(side="left", fill="y")
+
+        right = ttk.Frame(body)
+        right.pack(side="left", fill="both", expand=True, padx=(6, 8))
+
+        self._build_inputs(left)
+        self._build_right(right)
+
+        self.status_var = tk.StringVar(value="")
+        # Footer row: status text on the left, the running version number small
+        # and grey in the bottom-right corner of the window.
+        self.footer_frame = ttk.Frame(self.root)
+        self.footer_frame.pack(side="bottom", fill="x", padx=8, pady=(0, 4))
+        self.status_label = ttk.Label(self.footer_frame, textvariable=self.status_var,
+                                      anchor="w", font=("Helvetica", 10),
+                                      foreground="#333333")
+        self.status_label.pack(side="left", fill="x", expand=True)
+        self.version_label = ttk.Label(self.footer_frame, text=APP_VERSION_LABEL,
+                                       font=("Helvetica", 8), foreground="#8a8a8a")
+        self.version_label.pack(side="right", padx=(10, 0))
+
+        # Mausrad: ein Handler fuer das ganze Fenster (Formular, Vorschau, Listen).
+        self._install_wheel_dispatch()
+
+    def _build_menu(self) -> None:
+        menu = tk.Menu(self.root)
+        file_menu = tk.Menu(menu, tearoff=0)
+        file_menu.add_command(label="Open INPUT folder", command=self.open_input_dir)
+        file_menu.add_command(label="Open OUTPUT folder", command=self.open_output_dir)
+        file_menu.add_command(label="Open result PDF", command=lambda: self._open_path(self.pdf_path))
+        file_menu.add_separator()
+        file_menu.add_command(label="Quit", command=self._on_close)
+        menu.add_cascade(label="File", menu=file_menu)
+        edit_menu = tk.Menu(menu, tearoff=0)
+        edit_menu.add_command(label="Save preferences", command=self._save_settings)
+        edit_menu.add_command(label="Restore default ranges", command=self._reset_ranges)
+        edit_menu.add_command(label="Hide title banner", command=self._toggle_header)
+        self.header_menu = edit_menu
+        self.header_menu_index = 2
+        edit_menu.add_command(label="Hide page logo", command=self._toggle_page_logo)
+        self.page_logo_menu = edit_menu
+        self.page_logo_menu_index = 3
+        menu.add_cascade(label="Settings", menu=edit_menu)
+        help_menu = tk.Menu(menu, tearoff=0)
+        help_menu.add_command(label="ReadMe (README.txt)", command=self._show_readme)
+        menu.add_cascade(label="Help", menu=help_menu)
+        self.root.config(menu=menu)
+
+    def _build_inputs(self, parent: ttk.Frame) -> None:
+        pad = dict(padx=6, pady=4)
+
+        # --- 1 Spectra -------------------------------------------------
+        sec1 = ttk.LabelFrame(parent, text="1 · Spectra in the INPUT folder")
+        sec1.pack(fill="x", **pad)
+        self.sample_label = ttk.Label(sec1, text="sample: -", wraplength=390)
+        self.sample_label.pack(anchor="w", padx=6, pady=(4, 0))
+        self.background_label = ttk.Label(sec1, text="background: -", wraplength=390)
+        self.background_label.pack(anchor="w", padx=6)
+        row1 = ttk.Frame(sec1)
+        row1.pack(fill="x", padx=6, pady=(2, 2))
+        ttk.Button(row1, text="Open INPUT folder", command=self.open_input_dir).pack(side="left")
+        ttk.Button(row1, text="Check files", width=14, command=self._refresh_input_labels).pack(
+            side="left", padx=(6, 0))
+        row2 = ttk.Frame(sec1)
+        row2.pack(fill="x", padx=6, pady=(0, 2))
+        self.swap_button = ttk.Button(row2, text="Swap roles", width=12, command=self._swap_input_roles)
+        self.swap_button.pack(side="left")
+        ttk.Label(row2, text="sample / background", foreground="#555555").pack(side="left", padx=(6, 0))
+        self.input_note = ttk.Label(
+            sec1,
+            text=("Any two .csv files work - the one with more total counts is the sample.\n"
+                  "sample.csv / background.csv always decide the roles."),
+            wraplength=390,
+            foreground="#555555", justify="left")
+        self.input_note.pack(anchor="w", padx=6, pady=(0, 6))
+
+        # --- 2 Decay chain --------------------------------------------
+        sec2 = ttk.LabelFrame(parent, text="2 · Decay chain (overlay + calibration)")
+        sec2.pack(fill="x", **pad)
+        ttk.Radiobutton(sec2, text="no decay chain", value="none",
+                        variable=self.chain_var, command=self._on_chain_change).pack(
+            anchor="w", padx=8, pady=(4, 0))
+        for key, display, variants in self.chain_choices:
+            label = f"{self._symbol(key)} - {display}" + ("" if len(variants) < 2 else "   (variants)")
+            ttk.Radiobutton(sec2, text=label, value=key, variable=self.chain_var,
+                            command=self._on_chain_change).pack(anchor="w", padx=8)
+        self.variant_frame = ttk.Frame(sec2)
+        self.variant_frame.pack(fill="x", padx=14, pady=(2, 6))
+        # U238 [chem-sptd] and U235 [chem-sptd] in one run: an old, chemically
+        # separated uranium sample contains both series, and together they give the
+        # axis far more anchors than either one alone.
+        self.chain_extra_box = ttk.Checkbutton(
+            sec2, text="", variable=self.chain_extra_var,
+            command=self._on_chain_extra_change)
+        self.chain_extra_box.pack(anchor="w", padx=8, pady=(0, 2))
+        self.chain_extra_note = ttk.Label(
+            sec2, text="", wraplength=390, foreground="#555555", justify="left")
+        self.chain_extra_note.pack(anchor="w", padx=8, pady=(0, 4))
+        self.scheme_box = ttk.Checkbutton(
+            sec2, text="Scheme page in the PDF (whole chain, gamma nuclides marked)",
+            variable=self.chain_scheme_var)
+        self.scheme_box.pack(anchor="w", padx=8, pady=(0, 2))
+        self.scheme_note = ttk.Label(
+            sec2,
+            text=("Scheme page after the spectrum pages: the complete series with "
+                  "half-lives and alpha / beta arrows. Gold box = nuclide whose "
+                  "gamma lines this variant uses (strongest line in keV in the box), "
+                  "teal = gamma emitter outside the fitted list, grey dashed = "
+                  "absent in a chemically separated sample."),
+            wraplength=390,
+            foreground="#555555", justify="left")
+        self.scheme_note.pack(anchor="w", padx=6, pady=(0, 6))
+
+        # --- 3 Single nuclides -------------------------------------------
+        sec3 = ttk.LabelFrame(parent, text="3 · Single nuclides (multi-select)")
+        sec3.pack(fill="both", expand=False, **pad)
+        filter_row = ttk.Frame(sec3)
+        filter_row.pack(fill="x", padx=6, pady=(4, 2))
+        ttk.Label(filter_row, text="Search:").pack(side="left")
+        entry = ttk.Entry(filter_row, textvariable=self.nuc_filter_var, width=18)
+        entry.pack(side="left", padx=(4, 6))
+        entry.bind("<KeyRelease>", lambda e: self._refresh_nuclide_list())
+        ttk.Button(filter_row, text="Clear selection", width=16,
+                   command=self._clear_nuclide_selection).pack(side="left")
+        self.nuc_note = ttk.Label(
+            sec3,
+            text=("Daughter nuclides (Bi214, Pb214, Tl208, ...) are listed here as "
+                  "single nuclides; U238 / Th232 emit no gamma lines of their own.\n"
+                  "Delete key here: the highlighted nuclides leave the selection."),
+            wraplength=390,
+            foreground="#555555", justify="left")
+        self.nuc_note.pack(anchor="w", padx=6, pady=(0, 2))
+        list_row = ttk.Frame(sec3)
+        list_row.pack(fill="x", padx=6, pady=(0, 2))
+        self.nuc_listbox = tk.Listbox(list_row, selectmode=tk.EXTENDED, height=6,
+                                      font=("Menlo", 10), exportselection=False)
+        nuc_bar = ttk.Scrollbar(list_row, orient="vertical", command=self.nuc_listbox.yview)
+        self.nuc_listbox.configure(yscrollcommand=nuc_bar.set)
+        self.nuc_listbox.pack(side="left", fill="x", expand=True)
+        nuc_bar.pack(side="right", fill="y")
+        self.nuclide_scheme_box = ttk.Checkbutton(
+            sec3, text="Decay-scheme page in the PDF (levels and gamma transitions)",
+            variable=self.nuclide_scheme_var)
+        self.nuclide_scheme_box.pack(anchor="w", padx=8, pady=(4, 0))
+        self.nuclide_scheme_note = ttk.Label(
+            sec3,
+            text=("Reduced decay scheme after the spectrum pages: parent level at "
+                  "the decay energy, daughter levels in keV, beta / EC / alpha "
+                  "branches with their intensities and the gamma transitions. Gold "
+                  "labels are the lines the evaluation actually uses. One scheme "
+                  "per page - one nuclide each."),
+            wraplength=390,
+            foreground="#555555", justify="left")
+        self.nuclide_scheme_note.pack(anchor="w", padx=6, pady=(0, 4))
+        self.nuc_listbox.bind("<<ListboxSelect>>", self._on_nuclide_select)
+        # Delete / Backspace: the highlighted entries leave the selection (macOS
+        # sends Backspace for the delete key, so both work).
+        self.nuc_listbox.bind("<Delete>", self._remove_highlighted_nuclides)
+        self.nuc_listbox.bind("<BackSpace>", self._remove_highlighted_nuclides)
+        self.nuc_info = ttk.Label(sec3, text="Selected: none", foreground="#555555")
+        self.nuc_info.pack(anchor="w", padx=6, pady=(0, 6))
+
+        # --- 3b What to do with every selected nuclide --------------------
+        # The list in 3 decides WHICH nuclides appear; here each of them gets
+        # its role: calibration anchor, measured line (ROI/FWHM) or pure
+        # overlay. Nothing ticked = no calibration at all.
+        sec3b = ttk.LabelFrame(parent, text="3b · Selected nuclides: calibrate / measure / overlay")
+        sec3b.pack(fill="x", **pad)
+        self.nuc_role_note = ttk.Label(
+            sec3b,
+            text=("One row per selected nuclide.\n"
+                  "ROI/FWHM: peak search here, peak area and FWHM in the table and in roi.csv.\n"
+                  "calibrate: its found peaks are allowed to shift the energy axis "
+                  "(needs ROI/FWHM - an anchor is a measured peak).\n"
+                  "Neither: the lines are only drawn as overlay marks, without any evaluation.\n"
+                  "remove: this nuclide leaves the selection (Delete key in the list of 3 does "
+                  "the same for every highlighted row).\n"
+                  "Without a decay chain the axis is only corrected when at least one nuclide "
+                  "says 'calibrate'; with a chain the chain calibrates and a 'calibrate' nuclide "
+                  "acts as an extra anchor."),
+            wraplength=390, foreground="#555555", justify="left")
+        self.nuc_role_note.pack(anchor="w", padx=6, pady=(4, 2))
+        role_row = ttk.Frame(sec3b)
+        role_row.pack(fill="x", padx=6, pady=(0, 2))
+        ttk.Button(role_row, text="all calib", width=10,
+                   command=lambda: self._set_all_nuclide_roles("full")).pack(side="left")
+        ttk.Button(role_row, text="all ROI", width=9,
+                   command=lambda: self._set_all_nuclide_roles("roi")).pack(
+            side="left", padx=(4, 0))
+        ttk.Button(role_row, text="all overlay", width=11,
+                   command=lambda: self._set_all_nuclide_roles("overlay")).pack(
+            side="left", padx=(4, 0))
+        self.nuc_role_frame = ttk.Frame(sec3b)
+        self.nuc_role_frame.pack(fill="x", padx=8, pady=(2, 2))
+        self.nuc_role_status = ttk.Label(sec3b, text="", foreground="#555555",
+                                         wraplength=390, justify="left")
+        self.nuc_role_status.pack(anchor="w", padx=6, pady=(0, 6))
+
+        # --- 4 Smoothing ------------------------------------------------
+        sec4 = ttk.LabelFrame(parent, text="4 · Smoothing (--smooth)")
+        sec4.pack(fill="x", **pad)
+        smooth_row = ttk.Frame(sec4)
+        smooth_row.pack(fill="x", padx=8, pady=4)
+        ttk.Radiobutton(smooth_row, text="none", value="none",
+                        variable=self.smooth_var).pack(side="left")
+        for choice in SMOOTH_CHOICES:
+            ttk.Radiobutton(smooth_row, text=str(choice), value=str(choice),
+                            variable=self.smooth_var).pack(side="left", padx=(2, 0))
+
+        # --- 5 Plot ranges ---------------------------------------------
+        sec5 = ttk.LabelFrame(parent, text="5 · Plot ranges (zoom, keV) and log views")
+        sec5.pack(fill="x", **pad)
+        range_lists = ttk.Frame(sec5)
+        range_lists.pack(fill="x", padx=6, pady=(4, 2))
+        self.range_listbox = tk.Listbox(range_lists, height=4, font=("Menlo", 10),
+                                        exportselection=False)
+        range_bar = ttk.Scrollbar(range_lists, orient="vertical", command=self.range_listbox.yview)
+        self.range_listbox.configure(yscrollcommand=range_bar.set)
+        self.range_listbox.pack(side="left", fill="x", expand=True)
+        range_bar.pack(side="right", fill="y")
+        range_row = ttk.Frame(sec5)
+        range_row.pack(fill="x", padx=6, pady=(0, 6))
+        ttk.Label(range_row, text="new:").pack(side="left")
+        self.range_entry = ttk.Entry(range_row, width=12)
+        self.range_entry.pack(side="left", padx=(4, 6))
+        self.range_entry.insert(0, "30-700")
+        self.range_entry.bind("<Return>", lambda e: self._add_range())
+        ttk.Button(range_row, text="Add", width=7, command=self._add_range).pack(side="left")
+        ttk.Button(range_row, text="Remove", width=8, command=self._remove_range).pack(
+            side="left", padx=(4, 0))
+        # 'Default' sits on its own line under Add / Remove: in one line the three
+        # buttons plus the entry are wider than the form column (430 px) and the
+        # last button was cut off at the right edge.
+        range_default_row = ttk.Frame(sec5)
+        range_default_row.pack(fill="x", padx=6, pady=(0, 6))
+        ttk.Button(range_default_row, text="Default", width=8, command=self._reset_ranges).pack(
+            side="left")
+        ttk.Label(range_default_row, text="back to the three default ranges",
+                  foreground="#555555").pack(side="left", padx=(8, 0))
+
+        # --- 5b Log-scale views (optional) ------------------------------
+        # The linear pages stay as they are; every view additionally gets a
+        # page with a logarithmic y axis - the full range and one page per
+        # range in the list above.
+        log_row = ttk.Frame(sec5)
+        log_row.pack(fill="x", padx=6, pady=(2, 0))
+        self.log_plot_box = ttk.Checkbutton(
+            log_row, text="Log-scale views (extra pages, full range and every range above)",
+            variable=self.log_plot_var)
+        self.log_plot_box.pack(side="left")
+        self.log_plot_note = ttk.Label(
+            sec5,
+            text=("On: the PDF gets one extra page per view - the whole spectrum plus "
+                  "each range listed above - with a logarithmic counts axis. Weak peaks "
+                  "stay visible next to strong ones. The linear pages are unchanged; the "
+                  "log pages follow them and are titled '[log scale]'."),
+            wraplength=390,
+            foreground="#555555", justify="left")
+        self.log_plot_note.pack(anchor="w", padx=6, pady=(2, 6))
+
+        # --- 6 Optional analysis and output ---------------------------
+        sec6 = ttk.LabelFrame(parent, text="6 · Compton pattern and dark output")
+        sec6.pack(fill="x", **pad)
+        comp_row = ttk.Frame(sec6)
+        comp_row.pack(fill="x", padx=8, pady=(4, 2))
+        self.compton_box = ttk.Checkbutton(comp_row, text="Compton pattern analysis",
+                                           variable=self.compton_var)
+        self.compton_box.pack(side="left")
+        ttk.Label(comp_row, text="sensitivity:").pack(side="left", padx=(14, 4))
+        self.compton_mode_box = ttk.Combobox(comp_row, width=10, state="readonly",
+                                             textvariable=self.compton_mode_var,
+                                             values=COMPTON_MODES)
+        self.compton_mode_box.pack(side="left")
+        self.compton_note = ttk.Label(
+            sec6,
+            text=("On: also looks for the Compton continuum, Compton edge and backscatter "
+                  "bump (strongest line of the selection).\n"
+                  "robust: clear edges only / sensitive: also weak ones."),
+            wraplength=390,
+            foreground="#555555", justify="left")
+        self.compton_note.pack(anchor="w", padx=6, pady=(0, 4))
+        dark_row = ttk.Frame(sec6)
+        dark_row.pack(fill="x", padx=8, pady=(0, 4))
+        self.dark_box = ttk.Checkbutton(dark_row, text="Dark output (window, plots and PDF)",
+                                        variable=self.dark_var, command=self._apply_theme)
+        self.dark_box.pack(side="left")
+
+        # --- Start --------------------------------------------------------
+        start_row = ttk.Frame(parent)
+        start_row.pack(fill="x", padx=6, pady=(8, 4))
+        self.start_button = ttk.Button(start_row, text="Run analysis", command=self._start_run)
+        self.start_button.pack(side="left")
+        # Auto Detect: no selection, no fit - the program lists every peak it
+        # can see, cross-checks it against the decay chains and then against the
+        # single nuclides, and writes its tables into the PDF and auto_detect.csv.
+        self.auto_button = ttk.Button(start_row, text="Auto Detect", command=self._start_auto_run)
+        self.auto_button.pack(side="left", padx=(10, 0))
+        ttk.Checkbutton(start_row, text="Open PDF afterwards", variable=self.open_pdf_var).pack(
+            side="left", padx=(10, 0))
+        self.output_note = ttk.Label(
+            parent,
+            text="Output: OUTPUT/<date>_<nuclides>_<chain>.pdf, net.csv, roi.csv "
+                 "(Auto Detect: plus auto_detect.csv and its table pages)",
+            foreground="#666666")
+        self.output_note.pack(anchor="w", padx=8, pady=(0, 8))
+
+        # Auto Detect V0.14: the window shows no candidates. Everything Auto
+        # Detect found is in the PDF (its four table pages) and in
+        # OUTPUT/auto_detect.csv - the reader picks from the tables, the window
+        # neither ranks nor preselects anything.
+        self.auto_fresh_var = tk.BooleanVar(value=False)
+        self.auto_note_row = ttk.Frame(parent)
+        self.auto_note_row.pack(fill="x", padx=6, pady=(0, 2))
+        ttk.Checkbutton(
+            self.auto_note_row,
+            text="Auto Detect: also short-lived nuclides (fresh samples, half-life under 1 year)",
+            variable=self.auto_fresh_var, command=self._save_settings).pack(side="left")
+        self.auto_hint = ttk.Label(
+            parent,
+            text="Auto Detect selects and applies nothing: every local maximum of the net "
+                 "spectrum becomes NA1, NA2, NA3 ... and is cross-checked first against the "
+                 "decay chains, then against the single nuclides; signals of one nuclide's "
+                 "pattern are judged together (a companion confirms it, a strong line of the "
+                 "pattern without a signal lowers the score). Results: the PDF pages "
+                 "'Auto Detect 1..4', 3b for the patterns (solid signals in bold, the most "
+                 "probable hits framed in colour) and OUTPUT/auto_detect.csv - the PDF is "
+                 "where you pick your nuclide.",
+            foreground="#666666", justify="left", wraplength=430)
+        self.auto_hint.pack(anchor="w", padx=8, pady=(0, 8))
+
+    def _build_right(self, parent: ttk.Frame) -> None:
+        pal = self._palette()
+        nav = ttk.Frame(parent)
+        nav.pack(fill="x", pady=(4, 2))
+        ttk.Button(nav, text="◀", width=4, command=lambda: self._step_page(-1)).pack(side="left")
+        self.page_box = ttk.Combobox(nav, state="readonly", width=52, font=("Helvetica", 10))
+        self.page_box.pack(side="left", padx=6)
+        self.page_box.bind("<<ComboboxSelected>>", lambda e: self._select_page_index())
+        ttk.Button(nav, text="▶", width=4, command=lambda: self._step_page(1)).pack(side="left")
+        ttk.Button(nav, text="Open OUTPUT", command=self.open_output_dir).pack(side="right")
+        ttk.Button(nav, text="Open PDF", command=lambda: self._open_path(self.pdf_path)).pack(
+            side="right", padx=(0, 6))
+        ttk.Button(nav, text="Full size", width=10, command=self._open_full_preview).pack(
+            side="right", padx=(0, 6))
+        self.preview_zoom_box = ttk.Combobox(nav, state="readonly", width=8,
+                                             values=list(PREVIEW_ZOOM_STEPS),
+                                             font=("Helvetica", 10))
+        self.preview_zoom_box.set(self.preview_zoom_choice)
+        self.preview_zoom_box.pack(side="right", padx=(0, 8))
+        self.preview_zoom_box.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self._set_preview_zoom(self.dock_view, self.preview_zoom_box.get()))
+        ttk.Label(nav, text="Zoom", foreground="#777777").pack(side="right", padx=(0, 3))
+
+        dock = self._make_preview_area(parent)
+        self.dock_view = dock
+        self.preview_frame = dock["frame"]
+        self.preview_label = dock["label"]
+        self.preview_frame.pack(fill="both", expand=True)
+        self.preview_frame.bind("<Configure>", self._on_preview_resize)
+
+        log_frame = ttk.LabelFrame(parent, text="Log")
+        log_frame.pack(fill="x", pady=(6, 2))
+        log_head = ttk.Frame(log_frame)
+        log_head.pack(side="top", fill="x", padx=2, pady=(0, 2))
+        self.log_hint = ttk.Label(log_head, text="(click to select / copy)",
+                                  foreground="#777777")
+        self.log_hint.pack(side="left")
+        ttk.Button(log_head, text="Clear log", command=self._clear_log).pack(side="right",
+                                                                            padx=(0, 6))
+        # A Tk Text widget in the "disabled" state renders its text nearly
+        # white on macOS, so the widget stays normal and typing is blocked by
+        # a key binding instead (selection and copy keep working).
+        self.log_text = tk.Text(
+            log_frame, height=11, font=MONO_FONT, wrap="none",
+            background=pal["log_bg"], foreground=pal["log_fg"],
+            insertbackground=pal["log_fg"],
+            selectbackground=pal["select"], selectforeground=pal["log_fg"],
+            relief="flat", padx=4, pady=3)
+        self.log_text.bind("<Key>", self._block_log_keys)
+        log_bar = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=log_bar.set)
+        self.log_text.pack(side="left", fill="x", expand=True)
+        log_bar.pack(side="right", fill="y")
+
+    # --- Mouse wheel (one handler for the whole window) ----------------------
+
+    def _install_wheel_dispatch(self) -> None:
+        """Ein einziger Mausrad-Handler fuer das ganze Fenster.
+
+        Vorher setzte jeder Bereich (Formular links, Vorschau rechts) beim Betreten
+        eine globale Mausrad-Bindung und entfernte sie beim Verlassen wieder. Die
+        beiden haben sich ueberlappt, und Spaeter-eingebaute Widgets
+        (Auswahlzeilen, Auto-Vorschlaege) waren gar nicht gebunden - das Rad hat
+        links oft nichts bewegt. Ausserdem meldet der Mac pro Raste delta = 1, die
+        Windows-Formel delta / 120 macht daraus 0: gar keine Bewegung.
+
+        Jetzt entscheidet der Handler, was unter dem Mauszeiger liegt."""
+        self._bind_wheel_to_toplevel(self.root)
+
+    def _bind_wheel_to_toplevel(self, top) -> None:
+        """Dasselbe fuer jedes Fenster (Hauptfenster, Vorschau in voller Groesse).
+        Button-4 / Button-5 sind das Mausrad unter Linux."""
+        top.bind_all("<MouseWheel>", self._on_wheel)
+        top.bind_all("<Shift-MouseWheel>", lambda e: self._on_wheel(e, shift=True))
+        top.bind_all("<Button-4>", lambda e: self._on_wheel(e, direction=-1.0))
+        top.bind_all("<Button-5>", lambda e: self._on_wheel(e, direction=1.0))
+
+    def _wheel_target(self, event):
+        """Das Widget, unter dem die Maus gerade steht."""
+        widget = getattr(event, "widget", None)
+        # Tk meldet das Widget, in dem das Ereignis angekommen ist - das ist die
+        # sureste Angabe. Nur wenn sie aufs Fenster selbst zeigt (bei manchen
+        # Fensterverwaltern der Fall), wird ueber den Mauszeiger gesucht.
+        try:
+            needs_pointer = widget is None or str(widget) == str(widget.winfo_toplevel())
+        except tk.TclError:
+            needs_pointer = True
+        if needs_pointer:
+            try:
+                found = self.root.winfo_containing(int(event.x_root), int(event.y_root))
+                if found is not None:
+                    widget = found
+            except (tk.TclError, AttributeError, TypeError, ValueError):
+                pass
+        return widget
+
+    @staticmethod
+    def _wheel_chain(widget) -> List[str]:
+        """Pfade des Widgets unter dem Mauszeiger und aller seiner Eltern - daran
+        sieht man, zu welchem Bereich die Maus gehoert."""
+        paths: List[str] = []
+        w = widget
+        for _ in range(40):
+            if w is None:
+                break
+            try:
+                paths.append(str(w))
+            except tk.TclError:
+                break
+            w = getattr(w, "master", None)
+        return paths
+
+    def _on_wheel(self, event, direction: Optional[float] = None,
+                  shift: bool = False) -> Optional[str]:
+        """Mausrad: ueber dem Auswahlbereich wandert das Formular hoch/runter,
+        ueber einem Vorschau-Feld wandert das Bild (Shift + Rad seitlich), und
+        Felder, die ihr eigenes Rad-Verhalten haben (Listen, Text, Combobox,
+        Spinbox, Eingabefelder), bleiben ungestoert."""
+        paths = self._wheel_chain(self._wheel_target(event))
+        if not paths:
+            return None
+        notches = self._wheel_notches(event, direction)
+        if not notches:
+            return "break"
+        widget = getattr(event, "widget", None)
+        if widget is not None and isinstance(
+                widget, (tk.Listbox, tk.Text, tk.Entry, ttk.Entry,
+                         ttk.Combobox, ttk.Spinbox)):
+            return None
+        for view in [v for v in self._preview_views() if v]:
+            for key in ("frame", "label", "vbar", "hbar"):
+                part = view.get(key)
+                if part is not None and str(part) in paths:
+                    self._pan_preview_wheel(view, max(-1.0, min(1.0, notches)), shift)
+                    return "break"
+        for key in ("left_canvas", "left_bar"):
+            area = getattr(self, key, None)
+            if area is not None and str(area) in paths:
+                self._scroll_canvas_px(self.left_canvas, notches * WHEEL_FORM_STEP_PX)
+                return "break"
+        return None
+
+    def _pan_preview_wheel(self, view: Dict[str, object], direction: float,
+                           shift: bool) -> None:
+        """Mausrad in einem Vorschau-Feld: eine Raste = ein kleiner Schritt,
+        Shift + Rad = seitlich."""
+        step = PREVIEW_PAN_STEP * float(direction)
+        if shift:
+            self._move_preview(view, step * float(view["span_x"]), 0.0)
+        else:
+            self._move_preview(view, 0.0, step * float(view["span_y"]))
+
+    @staticmethod
+    def _wheel_notches(event, direction: Optional[float] = None) -> float:
+        """Starke einer Mausrad-Bewegung, vorzeichenbehaftet (nach oben = negativ).
+
+        Windows und X11 melden 120 pro Raste, Mac und Trackpad melden 1 - beides
+        soll gleich wirken. Linux-Rad wird ueber direction angegeben (Button-4 =
+        nach oben)."""
+        if direction is not None:
+            return float(direction)
+        try:
+            delta = int(getattr(event, "delta", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        if not delta:
+            return 0.0
+        notches = -float(delta) / 120.0 if abs(delta) >= 20 else -float(delta)
+        return max(-3.0, min(3.0, notches))
+
+    @staticmethod
+    def _scroll_canvas_px(canvas: tk.Canvas, pixels: float) -> None:
+        """Canvas um eine feste Zahl Pixel schieben - yview_scroll arbeitet in
+        Einheiten, deren Groesse von Tk unterschiedlich ausgelegt wird."""
+        try:
+            if canvas is None or not canvas.winfo_exists():
+                return
+            top, bottom = canvas.yview()
+            region = canvas.bbox("all") or (0, 0, 0, 1)
+            total = max(1.0, float(region[3]))
+            visible = max(0.0, float(bottom) - float(top))
+            first = float(top) + float(pixels) / total
+            first = max(0.0, min(first, max(0.0, 1.0 - visible)))
+            canvas.yview_moveto(first)
+        except (tk.TclError, AttributeError, TypeError, ValueError):
+            pass
+
+    # --- Title banner --------------------------------------------------------
+
+    def _build_header(self) -> None:
+        """Small 'GAMMA NINJA' banner as a plate at the top of the window,
+        plus the short description of the app in the space right of the artwork."""
+        pal = self._palette()
+        self.header_src = self._load_header_image()
+        frame = tk.Frame(self.root, bg=pal["panel"])
+        label = tk.Label(frame, bg=pal["panel"])
+        label.pack(side="left")          # left edge, above the input sections
+        self.header_frame = frame
+        self.header_label = label
+
+        # Description text in the empty area right of the banner.
+        cap = tk.Frame(frame, bg=pal["panel"])
+        cap.pack(side="left", fill="x", expand=True, padx=(HEADER_CAPTION_PAD, 4))
+        self.header_caption_title = tk.Label(
+            cap,
+            text=HEADER_CAPTION_TITLE,
+            anchor="w",
+            bg=pal["panel"],
+            foreground=pal["fg"],
+            font=HEADER_CAPTION_TITLE_FONT,
+        )
+        self.header_caption_title.pack(anchor="w")
+        self.header_caption_body = tk.Label(
+            cap,
+            text=HEADER_CAPTION_BODY,
+            justify="left",
+            anchor="w",
+            bg=pal["panel"],
+            foreground=pal["muted"],
+            font=HEADER_CAPTION_BODY_FONT,
+        )
+        self.header_caption_body.pack(anchor="w")
+        self.header_caption = cap
+        self.header_shown = False
+        if self.header_src is not None and self.header_var.get():
+            frame.pack(side="top", fill="x", padx=(6, 8), pady=(6, 2))
+            self.header_shown = True
+            self.root.bind("<Configure>", self._on_window_resize)
+            self._refresh_header()
+            self.root.after(250, self._refresh_header)   # real width once the window is mapped
+        else:
+            frame.pack_forget()
+            self._update_header_menu()
+
+    def _load_header_image(self):
+        try:
+            image = Image.open(HEADER_PATH)
+            image.load()
+            return image.convert("RGBA")
+        except Exception:
+            return None
+
+    def _refresh_header(self, width: Optional[int] = None) -> None:
+        """Rebuild the banner bitmap for the current window width (kept compact)."""
+        if self.header_frame is None or self.header_src is None or not self.header_var.get():
+            return
+        if width is None:
+            width = self._window_width()
+        if width <= 1:
+            return
+        height = max(HEADER_MIN_H, min(HEADER_MAX_H, width // HEADER_DIVISOR))
+        wide = max(1, int(round(height * self.header_src.width / self.header_src.height)))
+        photo = self.header_cache.get(height)
+        if photo is None:
+            photo = ImageTk.PhotoImage(self.header_src.resize((wide, height), Image.LANCZOS))
+            if len(self.header_cache) >= HEADER_CACHE_MAX:
+                self.header_cache.clear()
+            self.header_cache[height] = photo
+        self.header_photo = photo          # keep a reference, Tk images are garbage collected
+        self.header_height = height
+        if self.header_label is not None:
+            self.header_label.configure(image=photo)
+        self._refresh_header_caption(width, wide)
+        self._update_minsize()
+
+    def _refresh_header_caption(self, width: int, image_width: int) -> None:
+        """Give the description text the space that is left right of the banner."""
+        if self.header_caption_title is None or self.header_caption_body is None:
+            return
+        room = width - image_width - HEADER_CAPTION_PAD - 30
+        room = max(HEADER_CAPTION_MIN_WRAP, min(HEADER_CAPTION_MAX_WRAP, room))
+        self.header_caption_title.configure(wraplength=room)
+        self.header_caption_body.configure(wraplength=room)
+
+    def _window_width(self) -> int:
+        """Current window width, also before the window is first mapped."""
+        width = int(self.root.winfo_width())
+        if width <= 260:
+            # Tk still reports its 200x200 default until the window is mapped,
+            # so the width requested in __init__ is used for the first draw.
+            return self.startup_width
+        return int(width)
+
+    def _on_window_resize(self, event) -> None:
+        if event.widget is not self.root:
+            return
+        if self.header_fit_job is not None:
+            try:
+                self.root.after_cancel(self.header_fit_job)
+            except ValueError:
+                pass
+        self.header_fit_job = self.root.after(140, self._refresh_header)
+
+    def _toggle_header(self) -> None:
+        if self.header_src is None:
+            return
+        self.header_var.set(not self.header_var.get())
+        self._apply_header_state()
+        self._save_settings()
+
+    def _apply_header_state(self) -> None:
+        """Show or hide the banner so that the packing matches header_var."""
+        if self.header_src is None or self.header_frame is None:
+            return
+        if self.header_var.get():
+            if not self.header_shown:
+                self.header_frame.pack(side="top", fill="x", padx=(6, 8), pady=(6, 2), before=self.body_frame)
+            self.root.bind("<Configure>", self._on_window_resize)
+            self._refresh_header()
+        else:
+            if self.header_fit_job is not None:
+                try:
+                    self.root.after_cancel(self.header_fit_job)
+                except ValueError:
+                    pass
+                self.header_fit_job = None
+            self.root.unbind("<Configure>")
+            if self.header_shown:
+                self.header_frame.pack_forget()
+            self.header_photo = None
+            if self.header_label is not None:
+                self.header_label.configure(image="")
+            self.header_height = 0
+            self._update_minsize()
+        self.header_shown = bool(self.header_var.get())
+        self._update_header_menu()
+
+    def _update_header_menu(self) -> None:
+        if self.header_menu is None:
+            return
+        if self.header_src is None:
+            label, state = "Title banner (image missing)", "disabled"
+        else:
+            label = "Hide title banner" if self.header_var.get() else "Show title banner"
+            state = "normal"
+        try:
+            self.header_menu.entryconfig(self.header_menu_index, label=label, state=state)
+        except tk.TclError:
+            pass
+
+    def _on_left_canvas_configure(self, event) -> None:
+        """The form always fills the whole width of its column. Whether its scrollbar
+        is needed at all is re-checked whenever the column changes its height."""
+        try:
+            self.left_canvas.itemconfig(self.left_win, width=event.width)
+        except tk.TclError:
+            pass
+        if event.height != self.left_canvas_height:
+            self.left_canvas_height = event.height
+            if self.left_bar_job is not None:
+                try:
+                    self.root.after_cancel(self.left_bar_job)
+                except ValueError:
+                    pass
+            self.left_bar_job = self.root.after(120, self._update_left_scrollbar)
+
+    def _update_left_scrollbar(self) -> None:
+        """Show the scrollbar of the form only when the form really is too tall for
+        the window - and always on the left side, so it clearly belongs to the form."""
+        if self.left_bar is None or self.left_canvas is None or self.left_form is None:
+            return
+        try:
+            if self.left_bar_job is not None:
+                try:
+                    self.root.after_cancel(self.left_bar_job)
+                except ValueError:
+                    pass
+                self.left_bar_job = None
+            height = int(self.left_canvas.winfo_height())
+            if height <= 1:                       # window not mapped yet
+                return
+            too_tall = int(self.left_form.winfo_reqheight()) > height + 2
+            if too_tall and not self.left_bar_shown:
+                self.left_bar.pack(side="left", fill="y", padx=(6, 2), before=self.left_canvas)
+                self.left_bar_shown = True
+            elif not too_tall and self.left_bar_shown:
+                self.left_bar.pack_forget()
+                self.left_bar_shown = False
+                self.left_canvas.configure(yscrollcommand=lambda f, l: None)
+        except tk.TclError:
+            pass
+
+    def _window_size(self) -> str:
+        """Current window size without the position, e.g. '1220x970'.
+
+        Only the real, visible size is recorded: the size that Tk reports for a
+        window which was never mapped is just the sum of the widget requests and
+        would be a nonsense value to restore."""
+        try:
+            if int(self.root.winfo_ismapped()) == 1:
+                return f"{int(self.root.winfo_width())}x{int(self.root.winfo_height())}"
+        except (tk.TclError, ValueError):
+            pass
+        return ""
+
+    def _update_minsize(self) -> None:
+        """Keep the form usable: the banner takes a strip off the window height."""
+        extra = self.header_height + 10 if (self.header_var.get() and self.header_src is not None) else 0
+        self.root.minsize(1050, 700 + max(0, extra))
+
+    def _fit_window_to_content(self) -> None:
+        """First start: the window is made as tall as the form really needs, so the
+        'Run analysis' button is visible without scrolling. Never bigger than the
+        screen - on a small screen the form simply stays scrollable.
+        A window size the user chose himself (saved in the preferences) wins."""
+        if self.left_form is None:
+            return
+        try:
+            self.root.update_idletasks()
+            screen_w = int(self.root.winfo_screenwidth())
+            screen_h = int(self.root.winfo_screenheight())
+
+            saved = str(self.saved_geometry or "").split("+")[0]
+            if saved.lower().count("x") == 1:
+                try:
+                    width, height = (int(part) for part in saved.lower().split("x"))
+                except ValueError:
+                    width = height = 0
+                if 1050 <= width and 700 <= height:
+                    # Never bigger than the screen, whatever the file says.
+                    width = min(width, screen_w - 60)
+                    height = min(height, screen_h - 110)
+                    self.startup_width = width
+                    self.root.geometry(f"{width}x{height}")
+                    self._refresh_header()
+                    return
+
+            form_h = int(self.left_form.winfo_reqheight())
+            header_h = self.header_height if (self.header_var.get() and self.header_src is not None) else 0
+            wanted_h = form_h + header_h + 78      # banner strip + status line + spare
+            width = max(1050, min(1220, screen_w - 60))
+            height = max(700, min(wanted_h, screen_h - 110))
+            self.startup_width = width             # first banner draw uses this width
+            self.root.geometry(f"{width}x{height}")
+        except (tk.TclError, ValueError):
+            return
+        self._refresh_header()
+
+    # --- Mark on the pages (PDF and preview) ----------------------------------
+
+    def _load_logo_image(self, path: str):
+        try:
+            image = Image.open(path)
+            image.load()
+            image = image.convert("RGBA")
+        except Exception:
+            return None
+        image = trim_uniform_border(image, LOGO_TRIM_THRESHOLD, LOGO_TRIM_PAD)
+        return cutout_logo(image) if PDF_LOGO_STYLE == "cutout" else rounded_logo(image)
+
+    def _load_logo_from(self, paths) -> Optional["Image.Image"]:
+        """First artwork that actually loads (a broken HD file is skipped)."""
+        for path in paths:
+            if not os.path.isfile(path):
+                continue
+            artwork = self._load_logo_image(path)
+            if artwork is not None:
+                return artwork
+        return None
+
+    def _logo_for_output(self) -> Optional["Image.Image"]:
+        """Artwork for the current output look: dark pages or light pages."""
+        if self.logo_dark_output:
+            return self.logo_src if self.logo_src is not None else self.logo_src_light
+        return self.logo_src_light if self.logo_src_light is not None else self.logo_src
+
+    def _stamp_logo(self, fig):
+        """Put the small mark at the top left of a page; returns the artist to remove."""
+        artwork = self._logo_for_output()
+        if artwork is None or not self.pdf_logo_active:
+            return None
+        try:
+            from matplotlib.offsetbox import AnchoredOffsetbox, OffsetImage
+            _x_in, high_in = fig.get_size_inches()
+            # OffsetImage corrects its size by dpi/72, so this stays the same
+            # fraction of the page for every dpi and for the PDF. Both artworks
+            # are measured by their own pixel height, so the dark seal and the
+            # white seal end up the same size on the page.
+            zoom = (high_in * PDF_LOGO_FRACTION) * 72.0 / artwork.height
+            # resample=True plus a real filter: without it the artwork is simply
+            # thinned out to the page resolution, which is what made the seal and
+            # its lettering look pixelated.
+            child = OffsetImage(artwork, zoom=zoom, resample=True,
+                                interpolation=PDF_LOGO_INTERPOLATION)
+            box = AnchoredOffsetbox(loc="upper left", child=child,
+                                    pad=0.0, borderpad=0.0, frameon=False,
+                                    bbox_to_anchor=(PDF_LOGO_MARGIN, 1.0 - PDF_LOGO_MARGIN),
+                                    bbox_transform=fig.transFigure)
+            box.set_alpha(PDF_LOGO_ALPHA)
+            fig.add_artist(box)
+            return box
+        except Exception:
+            return None
+
+    def _logo_available(self) -> bool:
+        """At least one of the two page mark artworks could be loaded."""
+        return self.logo_src is not None or self.logo_src_light is not None
+
+    def _toggle_page_logo(self) -> None:
+        if not self._logo_available():
+            return
+        self.pdf_logo_var.set(not self.pdf_logo_var.get())
+        self._update_page_logo_menu()
+        self._save_settings()
+
+    def _update_page_logo_menu(self) -> None:
+        if self.page_logo_menu is None:
+            return
+        if not self._logo_available():
+            label, state = "Page logo (image missing)", "disabled"
+        else:
+            label = "Hide page logo" if self.pdf_logo_var.get() else "Show page logo"
+            state = "normal"
+        try:
+            self.page_logo_menu.entryconfig(self.page_logo_menu_index, label=label, state=state)
+        except tk.TclError:
+            pass
+
+    # --- Form state ---------------------------------------------------
+
+    def _on_chain_change(self) -> None:
+        key = self.chain_var.get()
+        if key != "none":
+            variants = [""]
+            for ckey, _display, vars_ in self.chain_choices:
+                if ckey == key:
+                    variants = vars_
+                    break
+            self.chain_variant_choice.setdefault(key, variants[0])
+        self._refresh_variant_ui()
+        # A chain takes over the calibration, so nuclides that were not set by
+        # hand fall back to overlay. Roles the user ticked stay as they are.
+        for role_key in list(self.nuclide_roles):
+            if role_key not in self.nuclide_roles_touched:
+                self.nuclide_roles[role_key] = self._default_nuclide_role()
+        self._refresh_nuclide_role_rows()
+
+    def _refresh_variant_ui(self) -> None:
+        for child in self.variant_frame.winfo_children():
+            child.destroy()
+        key = self.chain_var.get()
+        variants: List[str] = []
+        for ckey, _display, vars_ in self.chain_choices:
+            if ckey == key:
+                variants = vars_
+                break
+        if not variants or variants == [""]:
+            self.variant_var.set("")
+            self._refresh_chain_extra()
+            return
+        ttk.Label(self.variant_frame, text="Variant:").pack(side="left")
+        current = self._resolve_variant(key, self.chain_variant_choice.get(key, variants[0]), variants)
+        self.variant_var.set(current)
+        self.chain_variant_choice[key] = current
+        variants_en = getattr(self.engine, "CHAIN_VARIANT_LABELS_EN", {}) or {}
+        short_of = getattr(self.engine, "chain_variant_short", None)
+        for variant in variants:
+            # English in the window; the key ('chemsptd', 'sec', 'default') is what the engine gets.
+            label = variants_en.get(variant) or self.engine.CHAIN_VARIANT_LABELS.get(variant, variant)
+            shown = short_of(variant) if callable(short_of) else variant
+            name = shown if shown == label else f"{shown} - {label}"
+            ttk.Radiobutton(self.variant_frame, text=name, value=variant,
+                            variable=self.variant_var,
+                            command=self._on_variant_change).pack(anchor="w")
+        self._refresh_chain_extra()
+
+    def _on_variant_change(self) -> None:
+        key = self.chain_var.get()
+        if key != "none":
+            self.chain_variant_choice[key] = self.variant_var.get()
+        self._refresh_chain_extra()
+
+    def _resolve_variant(self, key: str, stored: object, allowed: List[str]) -> str:
+        """Variant key behind a stored setting - old spellings map to today's key.
+
+        A saved '20y' names the same chain variant as today's chem-sptd, so such a
+        setting is carried over instead of quietly dropping to the standard variant."""
+        value = str(stored or "")
+        if value in allowed:
+            return value
+        resolve = getattr(self.engine, "known_chain_variant", None)
+        if callable(resolve):
+            try:
+                mapped = resolve(key, value)
+            except Exception:
+                mapped = None
+            if mapped in allowed:
+                self.chain_variant_choice[key] = mapped
+                return mapped
+        return str(allowed[0] if allowed else "")
+
+    def _current_chain_variant(self) -> str:
+        """Variant that belongs to the chain selected in section 2."""
+        key = self.chain_var.get()
+        if key == "none":
+            return ""
+        variants_map = {ckey: vars_ for ckey, _display, vars_ in self.chain_choices}
+        allowed = variants_map.get(key) or [""]
+        chosen = self.variant_var.get()
+        if chosen in allowed:
+            return chosen
+        return self._resolve_variant(key, self.chain_variant_choice.get(key, ""), allowed)
+
+    def _chain_extra_key(self) -> str:
+        """The other uranium chain that may be added on top, '' when not possible.
+
+        Offered only for the two chem-sptd variants: an old separated sample keeps
+        both series, and their lines together anchor the axis. The secular
+        variants are left out on purpose (they overlap almost completely)."""
+        key = self.chain_var.get()
+        if key not in COMBINABLE_CHAINS:
+            return ""
+        if self._current_chain_variant() != COMBINE_VARIANT:
+            return ""
+        variants_map = {ckey: vars_ for ckey, _display, vars_ in self.chain_choices}
+        other = "u235" if key == "u238" else "u238"
+        if COMBINE_VARIANT not in (variants_map.get(other) or []):
+            return ""
+        return other
+
+    def _refresh_chain_extra(self) -> None:
+        """Label, note and on/off state of the 'second chain' check button."""
+        if self.chain_extra_box is None or self.chain_extra_note is None:
+            return
+        other = self._chain_extra_key()
+        if not other:
+            if self.chain_extra_var.get():
+                self.chain_extra_var.set(False)
+            self.chain_extra_box.state(["disabled"])
+            self.chain_extra_box.configure(
+                text="second chain: needs U238 or U235 [chem-sptd] in 2")
+            self.chain_extra_note.configure(text="")
+            return
+        self.chain_extra_box.state(["!disabled"])
+        names_en = getattr(self.engine, "CHAIN_DISPLAY_NAMES_EN", {}) or {}
+        display = names_en.get(other) or self.engine.CHAIN_DISPLAY_NAMES.get(other, other)
+        self.chain_extra_box.configure(
+            text=f"also show {self._symbol(other)} [chem-sptd] - {str(display).capitalize()}")
+        if self.chain_extra_var.get():
+            self.chain_extra_note.configure(
+                text=(f"Both series are analysed together: their lines are calibrated as one "
+                      f"(report line 'U238+U235 [chemically separated ...]')."))
+        else:
+            self.chain_extra_note.configure(
+                text=("Optional: adds the chem-sptd variant of the other uranium series, "
+                      "with its own overlay colour and a calibration over both series."))
+
+    def _on_chain_extra_change(self) -> None:
+        self._refresh_chain_extra()
+        self._refresh_nuclide_role_status()
+
+    def _default_nuclide_role(self) -> str:
+        """Role of a newly selected nuclide: full without a chain, overlay with one."""
+        return "full" if self.chain_var.get() == "none" else "overlay"
+
+    def _nuclide_role(self, key: str) -> str:
+        role = self.nuclide_roles.get(key)
+        if role in NUCLIDE_ROLE_CHOICES:
+            return str(role)
+        return self._default_nuclide_role()
+
+    def _set_all_nuclide_roles(self, role: str) -> None:
+        if role not in NUCLIDE_ROLE_CHOICES:
+            return
+        for key in self.nuclide_selected:
+            self.nuclide_roles[key] = role
+            self.nuclide_roles_touched.add(key)
+        self._refresh_nuclide_role_rows()
+        self._save_settings()
+
+    def _on_nuclide_role_toggle(self, key: str, which: str) -> None:
+        pair = self.nuc_role_vars.get(key)
+        if pair is None:
+            return
+        calib_var, roi_var = pair
+        if which == "calib" and bool(calib_var.get()) and not bool(roi_var.get()):
+            roi_var.set(True)          # an anchor is a measured peak
+        if which == "roi" and not bool(roi_var.get()):
+            calib_var.set(False)
+        if bool(calib_var.get()) and bool(roi_var.get()):
+            role = "full"
+        elif bool(roi_var.get()):
+            role = "roi"
+        else:
+            role = "overlay"
+        self.nuclide_roles[key] = role
+        self.nuclide_roles_touched.add(key)
+        self._refresh_nuclide_role_status()
+
+    def _refresh_nuclide_role_rows(self) -> None:
+        """Rebuild the rows of section 3b (one per selected nuclide)."""
+        if self.nuc_role_frame is None:
+            return
+        for child in self.nuc_role_frame.winfo_children():
+            child.destroy()
+        self.nuc_role_vars = {}
+        keys = sorted(self.nuclide_selected)
+        for key in keys:
+            if key not in self.nuclide_roles:
+                self.nuclide_roles[key] = self._default_nuclide_role()
+        for key in sorted(set(self.nuclide_roles) - set(keys)):
+            del self.nuclide_roles[key]
+            self.nuclide_roles_touched.discard(key)
+        for key in keys:
+            role = self.nuclide_roles[key]
+            calib_var = tk.BooleanVar(value=(role == "full"))
+            roi_var = tk.BooleanVar(value=(role in ("full", "roi")))
+            self.nuc_role_vars[key] = (calib_var, roi_var)
+            row = ttk.Frame(self.nuc_role_frame)
+            row.pack(fill="x", pady=1)
+            ttk.Label(row, text=f"{self._symbol(key):8s}", font=("Menlo", 10)).pack(side="left")
+            ttk.Checkbutton(row, text="calibrate", variable=calib_var,
+                            command=lambda k=key: self._on_nuclide_role_toggle(k, "calib")).pack(
+                side="left", padx=(0, 12))
+            ttk.Checkbutton(row, text="ROI/FWHM", variable=roi_var,
+                            command=lambda k=key: self._on_nuclide_role_toggle(k, "roi")).pack(
+                side="left")
+            # Short label: the button sits in the row of its own nuclide.
+            ttk.Button(row, text="remove", width=8,
+                       command=lambda k=key: self._remove_nuclide(k)).pack(side="right")
+        if not keys:
+            ttk.Label(self.nuc_role_frame,
+                      text="nothing selected in 3 - no overlay, no calibration",
+                      foreground="#555555").pack(anchor="w")
+        self._refresh_nuclide_role_status()
+
+    def _remove_nuclide(self, key: str) -> None:
+        """One nuclide out of the selection (button 'remove' in section 3b)."""
+        self._drop_nuclides({key})
+
+    def _remove_highlighted_nuclides(self, _event=None) -> str:
+        """Delete key in the list of section 3: every highlighted nuclide is dropped."""
+        chosen = {self.nuclide_visible[int(i)] for i in self.nuc_listbox.curselection()
+                  if int(i) < len(self.nuclide_visible)}
+        self._drop_nuclides(chosen)
+        return "break"
+
+    def _drop_nuclides(self, keys: set) -> None:
+        if not keys:
+            return
+        for key in keys:
+            self.nuclide_selected.discard(key)
+            self.nuclide_roles.pop(key, None)
+            self.nuclide_roles_touched.discard(key)
+            self.nuc_role_vars.pop(key, None)
+        # The rows are rebuilt after this click has finished (a row may destroy
+        # the very button that was pressed).
+        self.root.after(0, self._refresh_nuclide_list)
+        self._save_settings()
+
+    def _refresh_nuclide_role_status(self) -> None:
+        if self.nuc_role_status is None:
+            return
+        keys = sorted(self.nuclide_selected)
+        if not keys:
+            self.nuc_role_status.configure(text="")
+            return
+        groups: Dict[str, List[str]] = {}
+        for key in keys:
+            groups.setdefault(self._nuclide_role(key), []).append(self._symbol(key))
+        parts = [f"{NUCLIDE_ROLE_LABELS_EN[role]}: " + ", ".join(groups[role])
+                 for role in NUCLIDE_ROLE_CHOICES if role in groups]
+        text = "   |   ".join(parts)
+        if self.chain_var.get() == "none" and "full" not in groups:
+            text += ("\nNo calibration: the spectrum keeps its energy axis exactly as it is "
+                     "(peaks and overlays sit on the uncalibrated axis).")
+        if self.chain_var.get() != "none" and "full" not in groups:
+            text += "\nCalibration comes from the decay chain alone; the nuclides add no anchor."
+        self.nuc_role_status.configure(text=text)
+
+    def _refresh_nuclide_list(self) -> None:
+        needle = self.nuc_filter_var.get().strip().lower()
+        self.nuc_listbox.delete(0, tk.END)
+        self.nuclide_visible = []
+        for key, label in self.nuclide_master:
+            if needle and needle not in label.lower():
+                continue
+            index = self.nuc_listbox.index(tk.END)
+            self.nuc_listbox.insert(tk.END, label)
+            self.nuclide_visible.append(key)
+            if key in self.nuclide_selected:
+                self.nuc_listbox.selection_set(index)
+        count = len(self.nuclide_selected)
+        text = ("Selected: none" if count == 0 else
+                f"Selected: {count} nuclide(s): " + ", ".join(sorted(self._symbol(n) for n in self.nuclide_selected)[:8])
+                + (" ..." if count > 8 else ""))
+        if count == 1:
+            text += "\n" + self._scheme_text(next(iter(self.nuclide_selected)))
+        self.nuc_info.configure(text=text, justify="left")
+        self._refresh_nuclide_role_rows()
+
+    def _scheme_text(self, key: str) -> str:
+        """Herkunft / Vorlaeufer / was das Schema zeigt (BIPM-Angaben)."""
+        mod = getattr(self.engine, "NUCLIDE_SCHEMES_MODULE", None)
+        if mod is None:
+            return ""
+        try:
+            if hasattr(mod, "scheme_page_text"):
+                return str(mod.scheme_page_text(key))
+            return str(mod.nuclide_scheme_note(key) or "")
+        except Exception:
+            return ""
+
+    def _on_nuclide_select(self, _event=None) -> None:
+        chosen = {self.nuclide_visible[int(i)] for i in self.nuc_listbox.curselection()
+                  if int(i) < len(self.nuclide_visible)}
+        self.nuclide_selected -= set(self.nuclide_visible)
+        self.nuclide_selected |= chosen
+        self._refresh_nuclide_list()
+
+    def _clear_nuclide_selection(self) -> None:
+        self.nuclide_selected.clear()
+        self.nuc_listbox.selection_clear(0, tk.END)
+        self._refresh_nuclide_list()
+
+    def _refresh_range_list(self) -> None:
+        self.range_listbox.delete(0, tk.END)
+        for lo, hi in self.ranges:
+            self.range_listbox.insert(tk.END, f"{lo:g} - {hi:g} keV")
+
+    def _add_range(self) -> None:
+        raw = self.range_entry.get()
+        parsed = self.engine.parse_range_spec(raw)
+        if parsed is None:
+            messagebox.showwarning("Invalid range", "Please use the format 'lo-hi', e.g. 30-700.")
+            return
+        if parsed in self.ranges:
+            return
+        self.ranges.append(parsed)
+        self._refresh_range_list()
+        self.range_entry.delete(0, tk.END)
+
+    def _remove_range(self) -> None:
+        selection = self.range_listbox.curselection()
+        if not selection:
+            messagebox.showinfo("No selection", "Select a range in the list first.")
+            return
+        for index in reversed(sorted(int(i) for i in selection)):
+            if 0 <= index < len(self.ranges):
+                self.ranges.pop(index)
+        self._refresh_range_list()
+
+    def _reset_ranges(self) -> None:
+        self.ranges = list(DEFAULT_RANGES)
+        self._refresh_range_list()
+
+    def _refresh_input_labels(self) -> None:
+        pal = self._palette()
+        sample, background, source = self._input_pair()
+        self.input_sample_path = sample
+        self.input_background_path = background
+        self.sample_label.configure(
+            text=self._input_text("sample", sample),
+            foreground=pal["ok_text"] if sample else pal["warn_text"])
+        self.background_label.configure(
+            text=self._input_text("background", background),
+            foreground=pal["ok_text"] if background else pal["warn_text"])
+        try:
+            # 'Swap roles' only makes sense for an automatic decision by counts.
+            self.swap_button.configure(state="normal" if source == "counts" else "disabled")
+        except tk.TclError:
+            pass
+        if sample and background:
+            self.status_var.set(f"INPUT folder: {INPUT_DIR}   (roles: from {source})")
+        else:
+            found = ", ".join(os.path.basename(p) for p in self._input_candidates()) or "no CSV file"
+            self.status_var.set(f"INPUT folder: {INPUT_DIR}   -   two spectra needed, found: {found}")
+
+    def _input_text(self, role: str, path: Optional[str]) -> str:
+        if not path:
+            return f"{role}: MISSING"
+        total = self._total_counts(path)
+        counts = f"   -   total counts {total:,.0f}" if total is not None else ""
+        return f"{role}: {os.path.basename(path)}{counts}"
+
+    def _input_pair(self) -> Tuple[Optional[str], Optional[str], str]:
+        """Which spectrum is the sample and which is the background - same rule as
+        the engine: the known names (sample.csv / background.csv) decide, otherwise
+        exactly two spectra in INPUT are sorted by total counts (more = sample).
+        The 'Swap roles' button reverses an automatic decision."""
+        named_sample = self._find_input_file("sample.csv")
+        named_background = self._find_input_file("background.csv")
+        fixed = {os.path.realpath(p) for p in (named_sample, named_background) if p}
+        rest = [p for p in self._input_candidates() if os.path.realpath(p) not in fixed]
+        pair: Optional[Tuple[str, str]] = None
+        if named_sample and named_background:
+            pair = (named_sample, named_background)
+        elif (named_sample or named_background) and len(rest) == 1:
+            other = rest[0]
+            pair = (named_sample, other) if named_sample else (other, named_background)
+        elif not fixed and len(rest) == 2:
+            totals = {os.path.realpath(p): (self._total_counts(p) or 0.0) for p in rest}
+            ranked = sorted(rest, key=lambda p: totals[os.path.realpath(p)], reverse=True)
+            pair = (ranked[0], ranked[1])
+        if pair is None:
+            return named_sample, named_background, "names"
+        by_counts = not fixed          # only an automatic decision can be swapped
+        sample, background = pair
+        swapped = by_counts and bool(self.input_swap_var.get())
+        if swapped:
+            sample, background = background, sample
+        return sample, background, ("swapped counts" if swapped else
+                                    ("counts" if by_counts else "names"))
+
+    def _swap_input_roles(self) -> None:
+        self.input_swap_var.set(not self.input_swap_var.get())
+        self._refresh_input_labels()
+        self._save_settings()
+
+    def _input_candidates(self) -> List[str]:
+        """All .csv files in INPUT that could be a spectrum (net.csv / roi.csv are output)."""
+        fn = getattr(self.engine, "input_candidates", None)
+        if callable(fn):
+            try:
+                return list(fn(INPUT_DIR))
+            except BaseException:
+                pass
+        out: List[str] = []
+        try:
+            for entry in sorted(os.listdir(INPUT_DIR), key=str.lower):
+                if entry.lower() in ("net.csv", "roi.csv"):
+                    continue
+                if entry.lower().endswith(".csv") and os.path.isfile(os.path.join(INPUT_DIR, entry)):
+                    out.append(os.path.join(INPUT_DIR, entry))
+        except OSError:
+            return []
+        return out
+
+    def _total_counts(self, path: str) -> Optional[float]:
+        fn = getattr(self.engine, "spectrum_total", None)
+        if not callable(fn):
+            return None
+        try:
+            return float(fn(path))
+        except BaseException:          # the engine reports a broken file with SystemExit
+            return None
+
+    def _find_input_file(self, name: str) -> Optional[str]:
+        want = name.lower()
+        try:
+            for entry in sorted(os.listdir(INPUT_DIR)):
+                if entry.lower() == want and os.path.isfile(os.path.join(INPUT_DIR, entry)):
+                    return os.path.join(INPUT_DIR, entry)
+        except OSError:
+            return None
+        return None
+
+    # --- Run ---------------------------------------------------------------
+
+    def _build_argv(self, sample: str, background: str,
+                     auto_mode: bool = False) -> Optional[List[str]]:
+        # The two spectra are passed explicitly, so the window decides which file
+        # is the sample and which is the background (see _input_pair / 'Swap roles').
+        argv: List[str] = [f"INPUT/{os.path.basename(sample)}", f"INPUT/{os.path.basename(background)}"]
+        if auto_mode:
+            # Auto mode: the engine gets no selection at all - it reads the peak
+            # list, ranks the candidates and we keep the suggestions in the panel.
+            argv += ["--auto-suggest", "--no-auto-apply",
+                     "--auto-variants", str(AUTO_VARIANT_COUNT)]
+            if self.auto_fresh_var.get():
+                # Fresh sample: I-131, Tc-99m, Ir-192 and the like are expected,
+                # so the engine also lists nuclides with a short half-life.
+                argv += ["--auto-all-half-lives"]
+        chain = self.chain_var.get()
+        if not auto_mode and chain != "none":
+            variant = self.chain_variant_choice.get(chain) or ""
+            argv += ["--chain", f"{chain}:{variant}" if variant else chain]
+            extra = self._chain_extra_key() if self.chain_extra_var.get() else ""
+            if extra:
+                # Second --chain: the engine then calibrates over both series.
+                argv += ["--chain", f"{extra}:{COMBINE_VARIANT}"]
+        nuclides = ([] if auto_mode else
+                    sorted(k for k in self.nuclide_selected if k not in SINGLE_NUCLIDE_EXCLUDE))
+        if nuclides:
+            # Role per nuclide, as chosen in 3b: 'k40:full', 'cs137:roi', 'bi214:overlay'.
+            argv += ["--nuclide", ",".join(f"{k}:{self._nuclide_role(k)}" for k in nuclides)]
+        smooth = self.smooth_var.get()
+        if smooth != "none":
+            argv += ["--smooth", smooth]
+        for lo, hi in self.ranges:
+            argv += ["--plot-range", f"{lo:g}-{hi:g}"]
+        argv.append("--no-range-prompt")
+        if self.log_plot_var.get():
+            argv.append("--log-plot")
+        if not self.chain_scheme_var.get():
+            argv.append("--no-chain-scheme")
+        if not self.nuclide_scheme_var.get():
+            argv.append("--no-nuclide-scheme")
+        if self.compton_var.get():
+            argv.append("--compton-force")
+            if str(self.compton_mode_var.get()).strip().lower().startswith("sens"):
+                argv += ["--compton-min-peak-snr", "4.0",
+                         "--compton-min-snr", "2.2",
+                         "--compton-backscatter-min-snr", "2.0"]
+        else:
+            argv.append("--no-compton-pattern")
+        if self.dark_var.get():
+            argv.append("--dark")
+        return argv
+
+    def _start_auto_run(self) -> None:
+        """Auto Detect: skip every manual entry and let the engine report peaks."""
+        self._start_run(auto_mode=True)
+
+    def _start_run(self, auto_mode: bool = False) -> None:
+        if self.worker is not None and self.worker.is_alive():
+            messagebox.showinfo("Already running", "Please wait until the current run has finished.")
+            return
+        sample, background, source = self._input_pair()
+        if not sample or not background:
+            found = ", ".join(os.path.basename(p) for p in self._input_candidates()) or "no CSV file"
+            messagebox.showerror(
+                "Missing files",
+                "INPUT needs the sample spectrum and the background spectrum.\n"
+                "Any file names work as long as there are exactly two .csv files - "
+                "with more files in INPUT, name them sample.csv and background.csv.\n\n"
+                f"Folder: {INPUT_DIR}\nFound: {found}")
+            self.open_input_dir()
+            return
+        if not self.ranges:
+            messagebox.showwarning("No plot range", "Please add at least one plot range.")
+            return
+        argv = self._build_argv(sample, background, auto_mode=auto_mode) or []
+        if auto_mode:
+            self.auto_csv_path = None
+        # Values the worker thread needs are copied here (Tk may only be used here).
+        self.pdf_logo_active = bool(self.pdf_logo_var.get()) and self._logo_available()
+        self.logo_dark_output = bool(self.dark_var.get())   # chooses the page mark artwork
+        self.preview_target_px = max(600, self.preview_frame.winfo_width(),
+                                     int(self.root.winfo_screenwidth() * 0.95))
+        self._save_settings()
+        self._clear_pages()
+        self.pdf_path = None
+        self.net_csv_path = None
+        self.roi_csv_path = None
+        self.start_button.configure(state="disabled")
+        self.auto_button.configure(state="disabled")
+        self.status_var.set("Auto Detect running ..." if auto_mode else "Analysis running ...")
+        self.run_started = time.time()
+        self._append_log(("Auto Detect run: " if auto_mode else "Run: ") + " ".join(argv))
+        self._append_log(
+            f"Roles: sample = {os.path.basename(sample)}  |  "
+            f"background = {os.path.basename(background)}  ({source})")
+        self.worker = threading.Thread(target=self._run_engine, args=(argv,), daemon=True)
+        self.worker.start()
+
+    def _run_engine(self, argv: List[str]) -> None:
+        engine = self.engine
+        shutil.rmtree(PREVIEW_DIR, ignore_errors=True)
+        os.makedirs(PREVIEW_DIR, exist_ok=True)
+
+        real_pdf_pages = engine.PdfPages
+        put = self._queue_put
+        stamp = self._stamp_logo
+        preview_px = self.preview_target_px     # copied in _start_run (no Tk in a thread)
+
+        class PreviewPdfPages:
+            """Also writes every PDF page as PNG for the window preview."""
+
+            def __init__(self, path: str) -> None:
+                self.real = real_pdf_pages(path) if real_pdf_pages is not None else None
+                self.path = path
+                self.count = 0
+
+            def savefig(self, fig, **_kwargs) -> None:
+                self.count += 1
+                mark = stamp(fig)                      # mark on the PDF page and the preview
+                try:
+                    png = os.path.join(PREVIEW_DIR, f"page_{self.count:02d}.png")
+                    fig.savefig(png, dpi=preview_dpi_for(fig, preview_px))
+                    put(("page", (png, page_label(fig, self.count))))
+                except Exception as exc:
+                    put(("log", f"Preview page {self.count} failed: {exc}"))
+                if self.real is not None:
+                    # A PDF page is vector graphics; the seal is the only picture
+                    # on it. Writing the page at PDF_PAGE_DPI gives the seal its
+                    # full detail (and leaves the page size in points untouched).
+                    self.real.savefig(fig, dpi=PDF_PAGE_DPI)
+                if mark is not None:
+                    try:
+                        fig.artists.remove(mark)      # one mark per page, never stacked
+                    except Exception:
+                        pass
+
+            def close(self) -> None:
+                if self.real is not None:
+                    self.real.close()
+
+        engine.PdfPages = PreviewPdfPages
+
+        old_stdin, old_stdout = sys.stdin, sys.stdout
+        old_stderr, old_argv = sys.stderr, list(sys.argv)
+        old_print = builtins.print
+        stream = QueueStream(self._queue_put)
+        sys.stdin = io.StringIO("")          # no console prompts
+        sys.stdout = stream
+        sys.stderr = stream
+        sys.argv = ["hard_subtract.py"] + argv
+        code = 0
+        try:
+            engine.main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+        except BaseException:
+            self._queue_put(("log", traceback.format_exc()))
+            code = 1
+        finally:
+            stream.flush()
+            sys.stdin, sys.stdout, sys.stderr = old_stdin, old_stdout, old_stderr
+            sys.argv = old_argv
+            builtins.print = old_print
+            engine.PdfPages = real_pdf_pages
+            self._queue_put(("done", code))
+
+    # --- Queue / display ----------------------------------------------------
+
+    def _queue_put(self, item: Tuple[str, object]) -> None:
+        self.queue.put(item)
+
+    def _drain_queue(self) -> None:
+        try:
+            for _ in range(200):
+                if self.queue.empty():
+                    break
+                kind, payload = self.queue.get_nowait()
+                if kind == "log":
+                    self._handle_log_line(str(payload))
+                elif kind == "page":
+                    path, title = payload  # type: ignore[misc]
+                    self.pages.append((str(path), str(title)))
+                    self._refresh_page_box()
+                elif kind == "done":
+                    self._finish_run(int(payload))  # type: ignore[arg-type]
+        finally:
+            self.root.after(80, self._drain_queue)
+
+    def _handle_log_line(self, line: str) -> None:
+        text = line.rstrip("\n")
+        if text.startswith("AUTOVAR\t") or text.startswith("AUTODETECT\t"):
+            # Machine lines of the engine (peak inventory, candidate ranking). The
+            # human-readable Auto Detect block above them stays in the log; the
+            # tables themselves are in the PDF and in OUTPUT/auto_detect.csv.
+            return
+        if text.startswith("PDF with all plot pages written: "):
+            self.pdf_path = text.split(": ", 1)[1].strip()
+        elif text.startswith("Writing ") and " to " in text:
+            self.net_csv_path = text.split(" to ", 1)[1].strip()
+        elif text.startswith("ROI file written: "):
+            self.roi_csv_path = text.split(": ", 1)[1].strip()
+        elif text.startswith("Auto Detect table written: "):
+            self.auto_csv_path = text.split(": ", 1)[1].strip()
+        self._append_log(text, from_engine=True)
+
+    def _append_log(self, line: str, from_engine: bool = False) -> None:
+        self.raw_log.append((line, from_engine))
+        if len(self.raw_log) > 4000:
+            del self.raw_log[:2000]
+            self._rebuild_log()
+            return
+        self._log_insert(line)
+
+    def _log_insert(self, text: str) -> None:
+        self.log_text.insert("end", text + "\n")
+        self.log_text.see("end")
+
+    def _rebuild_log(self) -> None:
+        """Rebuild the log - used when toggling German/English."""
+        self.log_text.delete("1.0", "end")
+        for line, from_engine in self.raw_log:
+            self.log_text.insert("end", line + "\n")
+        self.log_text.see("end")
+
+    def _clear_log(self) -> None:
+        self.raw_log = []
+        self.log_text.delete("1.0", "end")
+
+    def _block_log_keys(self, event) -> Optional[str]:
+        """The log is read-only; Ctrl/Cmd + C and Ctrl/Cmd + A stay allowed."""
+        if event.state & 0x4 and str(event.keysym).lower() in {"c", "a"}:
+            return None
+        return "break"
+
+    def _clear_pages(self) -> None:
+        self.pages = []
+        self.current_page = 0
+        self.photo = None
+        self.src_img = None
+        self.src_path = None
+        self.preview_label.configure(image="")
+        self.page_box.configure(values=[])
+        self.page_box.set("")
+        for view in self._preview_views():
+            view["cx"] = 0.5
+            view["cy"] = 0.5
+            view["photo"] = None
+            view["label"].configure(image="", text="")
+
+    def _refresh_page_box(self) -> None:
+        values = [f"{i + 1}. {title}" for i, (_p, title) in enumerate(self.pages)]
+        self.page_box.configure(values=values)
+        if self.pages:
+            self.page_box.current(self.current_page)
+            self._show_current_page()
+
+    def _select_page_index(self) -> None:
+        index = self.page_box.current()
+        if 0 <= index < len(self.pages):
+            self.current_page = index
+            self._show_current_page()
+
+    def _step_page(self, delta: int) -> None:
+        if not self.pages:
+            return
+        self.current_page = max(0, min(len(self.pages) - 1, self.current_page + delta))
+        self.page_box.current(self.current_page)
+        self._show_current_page()
+
+    # --- Preview: field, zoom, pan and the full size window -------------------
+
+    def _preview_views(self) -> List[Dict[str, object]]:
+        """All preview fields that are currently alive."""
+        views: List[Dict[str, object]] = []
+        dock = getattr(self, "dock_view", None)
+        if dock is not None:
+            views.append(dock)
+        full = self.full_view
+        if full is not None and self._alive(full["top"]):
+            views.append(full)
+        return views
+
+    @staticmethod
+    def _alive(widget) -> bool:
+        """Is this Tk widget still there? winfo_exists raises instead of answering."""
+        try:
+            return bool(widget.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _make_preview_area(self, parent: tk.Misc) -> Dict[str, object]:
+        """One preview field: picture plus the two scrollbars for panning.
+
+        grid (and not pack) is used on purpose: it keeps the place of every
+        part, so showing and hiding the scrollbars never takes width or height
+        away from the picture in a surprising way.
+        """
+        pal = self._palette()
+        frame = ttk.Frame(parent, relief="groove", borderwidth=1)
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        view: Dict[str, object] = {"frame": frame, "zoom": 0.0, "cx": 0.5, "cy": 0.5,
+                                   "span_x": 1.0, "span_y": 1.0, "photo": None,
+                                   "title": None, "top": None}
+        label = tk.Label(frame, background=pal["preview"])
+        label.grid(row=0, column=0, sticky="nsew")
+        vbar = ttk.Scrollbar(frame, orient="vertical",
+                             command=lambda first, last: self._pan_preview(view, "y", first, last))
+        vbar.grid(row=0, column=1, sticky="ns")
+        hbar = ttk.Scrollbar(frame, orient="horizontal",
+                             command=lambda first, last: self._pan_preview(view, "x", first, last))
+        hbar.grid(row=1, column=0, sticky="ew")
+        vbar.grid_remove()
+        hbar.grid_remove()
+        view["label"] = label
+        view["vbar"] = vbar
+        view["hbar"] = hbar
+
+        # Das Mausrad gehoert jetzt zum zentralen Handler (_on_wheel): der erkennt
+        # an der Mausposition, ob dieses Vorschau-Feld gemeint ist. Ein eigenes
+        # Enter/Leave-Rate um globale Bindungen war nicht noetig und hat das
+        # Scrollen im Auswahlbereich blockiert.
+        def drag(event) -> Optional[str]:
+            if float(view["zoom"]) <= 0.0:
+                return None
+            self._move_preview(
+                view,
+                -event.dx * float(view["span_x"]) / max(60, frame.winfo_width()),
+                -event.dy * float(view["span_y"]) / max(60, frame.winfo_height()))
+            return "break"
+
+        label.bind("<Button-1>", lambda e: None)      # needed so B1-Motion arrives
+        label.bind("<B1-Motion>", drag)
+        try:
+            frame.configure(background=pal["preview_frame"])
+        except tk.TclError:
+            pass
+        return view
+
+    def _set_preview_zoom(self, view: Dict[str, object], value: str) -> None:
+        """Zoom of one preview field; the centre of the view stays where it is."""
+        view["zoom"] = float(PREVIEW_ZOOM_FACTORS.get(value, 0.0))
+        if view is self.dock_view:
+            self.preview_zoom_choice = value
+        else:
+            self.preview_zoom_choice_full = value
+        self._render_preview(view)
+        self._sync_preview_title()
+        self._save_settings()
+
+    def _pan_preview(self, view: Dict[str, object], axis: str, first: float, last: float) -> None:
+        """Scrollbar of a preview field was moved."""
+        view["cx" if axis == "x" else "cy"] = max(0.0, min(1.0, (first + last) / 2.0))
+        self._render_preview(view)
+
+    def _move_preview(self, view: Dict[str, object], fx: float, fy: float) -> None:
+        """Move the shown part of the page by fractions of the page."""
+        if float(view["zoom"]) <= 0.0:
+            return
+        view["cx"] = max(0.0, min(1.0, float(view["cx"]) + fx))
+        view["cy"] = max(0.0, min(1.0, float(view["cy"]) + fy))
+        self._render_preview(view)
+
+    def _open_full_preview(self) -> None:
+        """Preview field over the whole screen.
+
+        A preview can only hold one picture point per screen point, so the way
+        to more picture points is a bigger field: the full screen gives around
+        1.7 times as many points as the field in the window. Zoom and scrollbars
+        then show parts of the page in the full resolution of the export.
+        """
+        if not self.pages:
+            return
+        full = self.full_view
+        if full is not None and self._alive(full["top"]):
+            full["top"].lift()
+            self._render_preview(full)
+            self._sync_preview_title()
+            return
+        pal = self._palette()
+        top = tk.Toplevel(self.root)
+        top.title("Page preview - full size")
+        try:
+            top.configure(background=pal["panel"])
+        except tk.TclError:
+            pass
+        view = self._make_preview_area(top)
+        view["top"] = top
+        # eigenes Fenster = eigene globale Mausrad-Bindung (siehe _install_wheel_dispatch)
+        self._bind_wheel_to_toplevel(top)
+
+        controls = ttk.Frame(top)
+        controls.pack(side="top", fill="x", padx=6, pady=(4, 2))
+        ttk.Button(controls, text="◀", width=4,
+                   command=lambda: self._step_page(-1)).pack(side="left")
+        title = ttk.Label(controls, text="", font=("Helvetica", 10))
+        title.pack(side="left", padx=6)
+        ttk.Button(controls, text="▶", width=4,
+                   command=lambda: self._step_page(1)).pack(side="left")
+        ttk.Button(controls, text="Close", command=top.destroy).pack(side="right")
+        zoom_box = ttk.Combobox(controls, state="readonly", width=8,
+                                values=list(PREVIEW_ZOOM_STEPS), font=("Helvetica", 10))
+        zoom_box.set(self.preview_zoom_choice_full)
+        zoom_box.pack(side="right", padx=(0, 8))
+        zoom_box.bind("<<ComboboxSelected>>", lambda e: self._set_preview_zoom(view, zoom_box.get()))
+        ttk.Label(controls, text="Preview zoom", foreground="#777777").pack(side="right",
+                                                                            padx=(0, 3))
+        ttk.Label(controls, text="drag / wheel / arrow keys = pan",
+                  foreground="#777777").pack(side="right", padx=(0, 10))
+        view["title"] = title
+        view["zoom"] = float(PREVIEW_ZOOM_FACTORS.get(self.preview_zoom_choice_full, 0.0))
+        view["frame"].pack(fill="both", expand=True, padx=6, pady=(0, 6))
+
+        def close() -> None:
+            top.destroy()
+            if self.full_view is not None and self.full_view.get("top") is top:
+                self.full_view = None
+
+        top.protocol("WM_DELETE_WINDOW", close)
+        top.bind("<Escape>", lambda e: close())
+
+        def pan_key(event, fx: float, fy: float) -> str:
+            self._move_preview(view, fx * PREVIEW_PAN_STEP * float(view["span_x"]),
+                               fy * PREVIEW_PAN_STEP * float(view["span_y"]))
+            return "break"
+
+        for arrow, fx, fy in (("<Left>", -1.0, 0.0), ("<Right>", 1.0, 0.0),
+                              ("<Up>", 0.0, -1.0), ("<Down>", 0.0, 1.0)):
+            top.bind(arrow, lambda e, fx=fx, fy=fy: pan_key(e, fx, fy))
+        top.bind("<Configure>", lambda e: self._on_preview_resize())
+
+        top.geometry(f"{self.root.winfo_screenwidth()}x"
+                     f"{max(420, self.root.winfo_screenheight() - 34)}+0+0")
+        self.full_view = view
+        self._render_preview(view)
+        self._sync_preview_title()
+
+        def settle() -> None:
+            """The window only has its real size a moment after it was created."""
+            if self.full_view is view:
+                self._render_preview(view)
+                self._sync_preview_title()
+
+        top.after(90, settle)
+        top.after(280, settle)
+
+    def _sync_preview_title(self) -> None:
+        """Page name and preview size in the control row of the full window."""
+        full = self.full_view
+        if full is None or not full["top"].winfo_exists():
+            return
+        title = full.get("title")
+        if title is None or not self.pages:
+            return
+        label = full["label"]
+        title.configure(
+            text=f"{self.current_page + 1}. {self.pages[self.current_page][1]}"
+                 f"   -   preview {label.winfo_width()} x {label.winfo_height()} points")
+
+    def _show_current_page(self) -> None:
+        if not self.pages:
+            return
+        for view in self._preview_views():
+            self._render_preview(view)
+        self._sync_preview_title()
+
+    def _free_height(self, frame) -> int:
+        """Height a field may ask for without squeezing the parts above and below it.
+
+        A Tk picture also determines how much space its widget asks for in the
+        layout. Without this ceiling the preview would ask for a little more at
+        every render and would end up squeezing the log out of the window.
+        """
+        parent = frame.master
+        if parent is None or not self._alive(parent):
+            return 100000
+        try:
+            others = sum(w.winfo_reqheight() for w in parent.winfo_children() if w is not frame)
+            available = parent.winfo_height()
+        except tk.TclError:
+            return 100000
+        return max(120, available - others - PREVIEW_FIELD_MARGIN)
+
+    def _render_preview(self, view: Dict[str, object]) -> None:
+        """Current page into one preview field, at the size of that field."""
+        if not self.pages or not self._alive(view["frame"]):
+            return
+        frame = view["frame"]
+        label = view["label"]
+        path = self.pages[self.current_page][0]
+        if not os.path.isfile(path):
+            return
+        zoom = float(view["zoom"])
+        bars = 0 if zoom <= 0.0 else PREVIEW_SCROLL_BAR
+        width = max(160, frame.winfo_width() - bars - PREVIEW_FIELD_MARGIN)
+        height = max(120, frame.winfo_height() - bars - PREVIEW_FIELD_MARGIN)
+        height = min(height, self._free_height(frame))
+        try:
+            if self.src_path != path or self.src_img is None:   # read a page only once
+                with Image.open(path) as image:
+                    self.src_img = image.convert("RGB")
+                self.src_path = path
+            out, (left, top, right, bottom) = _preview_view(
+                self.src_img, width, height, zoom, float(view["cx"]), float(view["cy"]))
+            view["photo"] = ImageTk.PhotoImage(out)
+        except Exception as exc:
+            view["photo"] = None
+            label.configure(text=f"Preview unavailable: {exc}")
+            return
+        view["span_x"] = max(0.01, right - left)
+        view["span_y"] = max(0.01, bottom - top)
+        label.configure(image=view["photo"], text="")
+        if zoom > 0.0:
+            view["vbar"].grid()
+            view["hbar"].grid()
+            view["vbar"].set(top, bottom)
+            view["hbar"].set(left, right)
+        else:
+            view["vbar"].grid_remove()
+            view["hbar"].grid_remove()
+        if view is self.dock_view:
+            self.photo = view["photo"]        # keep a reference: Tk images are GC'd
+
+    def _on_preview_resize(self, _event=None) -> None:
+        if self.fit_job is not None:
+            self.root.after_cancel(self.fit_job)
+        self.fit_job = self.root.after(140, self._show_current_page)
+
+    def _finish_run(self, code: int) -> None:
+        self.start_button.configure(state="normal")
+        self.auto_button.configure(state="normal")
+        elapsed = time.time() - self.run_started
+        if code == 0:
+            pages = len(self.pages)
+            self.status_var.set(
+                f"Done in {elapsed:.1f} s - {pages} page(s); PDF: "
+                f"{self.pdf_path or OUTPUT_DIR}")
+            if self.pdf_path and self.open_pdf_var.get():
+                self._open_path(self.pdf_path)
+        else:
+            self.status_var.set(f"Aborted/failed (code {code}) after {elapsed:.1f} s - see the log.")
+            messagebox.showerror(
+                "Run failed",
+                "The analysis was aborted. Details are in the log.")
+
+    # --- Actions -------------------------------------------------------------
+
+    def open_input_dir(self) -> None:
+        try:
+            os.makedirs(INPUT_DIR, exist_ok=True)
+        except OSError as exc:
+            messagebox.showerror("Folder", f"INPUT could not be created: {exc}")
+            return
+        self._open_path(INPUT_DIR)
+        self._refresh_input_labels()
+
+    def open_output_dir(self) -> None:
+        self._open_path(OUTPUT_DIR)
+
+    def _open_path(self, path: Optional[str]) -> None:
+        """Open a file or folder with the program the system uses for it.
+
+        "open" is a macOS command and exists on no other system; calling it on
+        Windows answers [WinError 2] "Das System kann die angegebene Datei nicht
+        finden" - which looked like a wrong OUTPUT/INPUT path although the path
+        was right. Windows gets os.startfile, Linux gets xdg-open, macOS keeps
+        "open". These are the same three branches the engine uses in
+        hard_subtract.py: open_path(), so the window and the engine now behave
+        alike on every system.
+        """
+        target = str(path or "")
+        if not target or not os.path.exists(target):
+            messagebox.showinfo("Not found", "This file/folder does not exist (yet).")
+            return
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(target)
+            elif sys.platform.startswith("darwin"):
+                subprocess.Popen(["open", target])
+            else:
+                subprocess.Popen(["xdg-open", target])
+        except Exception as exc:
+            messagebox.showerror("Open failed", f"{exc}\n\n{target}")
+
+
+    # --- ReadMe (README.txt from the project folder) -------------------------
+
+    README_WIDTH = 86      # characters of the text field (Menlo 10)
+    README_LINES = 30      # visible lines, less on a small screen
+    # Keys the ReadMe field must keep: scrolling (Tk's own Text bindings) plus
+    # Cmd/Ctrl + C and Cmd/Ctrl + A for copy and select-all.
+    README_NAV_KEYS = {"Up", "Down", "Left", "Right", "Home", "End",
+                       "Prior", "Next", "Page_Up", "Page_Down"}
+
+    def _readme_key_filter(self, event) -> Optional[str]:
+        """Typing into the ReadMe is blocked, copy and scrolling keys are not."""
+        keysym = str(getattr(event, "keysym", ""))
+        if getattr(event, "state", 0) & 0x4 and keysym.lower() in {"c", "a"}:
+            return None
+        if keysym in self.README_NAV_KEYS:
+            return None
+        return "break"
+
+    def _readme_text(self) -> Optional[str]:
+        """Reads README.txt. None if the file is missing or unreadable."""
+        try:
+            with open(README_PATH, "r", encoding="utf-8", errors="replace") as handle:
+                return handle.read()
+        except OSError as exc:
+            messagebox.showerror(
+                "ReadMe", f"README.txt could not be read:\n{README_PATH}\n{exc}")
+            return None
+
+    def _show_readme(self) -> None:
+        """Opens README.txt in its own window: plain text, monospace, read-only,
+        scrollable with the wheel or the scroll bar, selection and copy work as
+        usual. Nothing is handed to an external editor."""
+        if self.readme_view is not None and self._alive(self.readme_view["top"]):
+            self.readme_view["top"].lift()
+            return
+        text = self._readme_text()
+        if text is None:
+            return
+        pal = self._palette()
+        top = tk.Toplevel(self.root)
+        top.title(f"ReadMe - Gamma-Ninja {APP_VERSION_LABEL}")
+        try:
+            top.configure(background=pal["panel"])
+        except tk.TclError:
+            pass
+        view: Dict[str, object] = {"top": top, "text": None, "muted": None}
+
+        def close() -> None:
+            top.destroy()
+            if self.readme_view is not None and self.readme_view.get("top") is top:
+                self.readme_view = None
+
+        head = ttk.Frame(top)
+        head.pack(side="top", fill="x", padx=6, pady=(4, 2))
+        ttk.Label(head, text=os.path.basename(README_PATH),
+                  font=("Helvetica", 10)).pack(side="left")
+        hint = ttk.Label(head, text="read-only - select and copy as usual",
+                         font=("Helvetica", 9), foreground=pal["muted"])
+        hint.pack(side="left", padx=8)
+        view["muted"] = hint
+        ttk.Button(head, text="Close", command=close).pack(side="right")
+        ttk.Button(head, text="Copy all",
+                   command=lambda: top.clipboard_append(text)).pack(side="right", padx=(0, 6))
+
+        body_frame = ttk.Frame(top)
+        body_frame.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        lines = max(12, min(self.README_LINES,
+                            (top.winfo_screenheight() - 220) // 15))
+        body = tk.Text(body_frame, width=self.README_WIDTH, height=lines,
+                       font=MONO_FONT, wrap="word",
+                       background=pal["log_bg"], foreground=pal["log_fg"],
+                       insertbackground=pal["log_fg"],
+                       selectbackground=pal["select"], selectforeground=pal["log_fg"],
+                       relief="flat", padx=6, pady=4)
+        bar = ttk.Scrollbar(body_frame, orient="vertical", command=body.yview)
+        body.configure(yscrollcommand=bar.set)
+        body.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+        body.insert("1.0", text)
+        body.see("1.0")
+        view["text"] = body
+
+        # Read-only like the log: typing is blocked, copy/select-all and the
+        # scrolling keys keep working.
+        body.bind("<Key>", self._readme_key_filter)
+
+        # The wheel in this window moves the text itself. A binding on the widget
+        # runs before the window-wide wheel handler, and "break" ends it there -
+        # so a wheel over the ReadMe never scrolls the form on the left, and the
+        # form keeps its own wheel behaviour when the ReadMe is open.
+        def wheel(event, direction=None) -> str:
+            notches = self._wheel_notches(event, direction)
+            if not notches:
+                return "break"
+            body.yview_scroll(int(round(notches * 3.0)), "units")
+            return "break"
+
+        body.bind("<MouseWheel>", wheel)
+        body.bind("<Shift-MouseWheel>", lambda e: "break")
+        body.bind("<Button-4>", lambda e: wheel(e, direction=-1.0))
+        body.bind("<Button-5>", lambda e: wheel(e, direction=1.0))
+        top.bind("<Escape>", lambda e: close())
+        top.protocol("WM_DELETE_WINDOW", close)
+
+        width = max(520, body.winfo_reqwidth() + 40)
+        height = max(340, body.winfo_reqheight() + 60)
+        pos_x = max(0, (top.winfo_screenwidth() - width) // 2)
+        pos_y = max(0, (top.winfo_screenheight() - height) // 2 - 20)
+        top.geometry(f"{width}x{height}+{pos_x}+{pos_y}")
+
+        self.readme_view = view
+
+    # --- Preferences -----------------------------------------------------
+
+    def _save_settings(self) -> None:
+        data = {
+            "chain": self.chain_var.get(),
+            "chain_variants": self.chain_variant_choice,
+            "chain_extra": bool(self.chain_extra_var.get()),
+            "nuclides": sorted(self.nuclide_selected),
+            "nuclide_roles": {k: self._nuclide_role(k) for k in sorted(self.nuclide_selected)},
+            "smooth": self.smooth_var.get(),
+            "ranges": [[lo, hi] for lo, hi in self.ranges],
+            "log_plot": bool(self.log_plot_var.get()),
+            "open_pdf": bool(self.open_pdf_var.get()),
+            "compton": bool(self.compton_var.get()),
+            "compton_mode": str(self.compton_mode_var.get()),
+            "dark": bool(self.dark_var.get()),
+            "chain_scheme": bool(self.chain_scheme_var.get()),
+            "nuclide_scheme": bool(self.nuclide_scheme_var.get()),
+            "header": bool(self.header_var.get()),
+            "pdf_logo": bool(self.pdf_logo_var.get()),
+            "input_swap": bool(self.input_swap_var.get()),
+            "auto_fresh": bool(self.auto_fresh_var.get()),
+            "preview_zoom": str(self.preview_zoom_choice),
+            "preview_zoom_full": str(self.preview_zoom_choice_full),
+            # Ein Fenster ohne Karte (zum Beispiel ein Testlauf ohne Anzeige) nennt
+            # keine Groesse - dann bleibt die zuletzt gespeicherte Groesse erhalten,
+            # statt dass die bevorzugte Fenster groesse verloren geht.
+            "geometry": self._window_size() or str(self.saved_geometry or ""),
+        }
+        try:
+            with open(SETTINGS_PATH, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2)
+        except OSError:
+            pass
+
+    def _load_settings(self) -> None:
+        if not os.path.isfile(SETTINGS_PATH):
+            return
+        try:
+            with open(SETTINGS_PATH, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return
+        chain = str(data.get("chain") or "none")
+        if chain == "none" or any(chain == key for key, _d, _v in self.chain_choices):
+            self.chain_var.set(chain)
+        variants = data.get("chain_variants") or {}
+        if isinstance(variants, dict):
+            self.chain_variant_choice = {str(k): str(v) for k, v in variants.items()}
+        self.chain_extra_var.set(bool(data.get("chain_extra", False)))
+        self.auto_fresh_var.set(bool(data.get("auto_fresh", False)))
+        nuclides = data.get("nuclides") or []
+        known = {key for key, _label in self.nuclide_master}
+        self.nuclide_selected = {str(n).lower() for n in nuclides if str(n).lower() in known}
+        roles = data.get("nuclide_roles")
+        if isinstance(roles, dict):
+            for raw_key, raw_role in roles.items():
+                role_key = str(raw_key).lower()
+                role_value = str(raw_role).strip().lower()
+                if role_key in self.nuclide_selected and role_value in NUCLIDE_ROLE_CHOICES:
+                    self.nuclide_roles[role_key] = role_value
+                    self.nuclide_roles_touched.add(role_key)
+        smooth = str(data.get("smooth") or "")
+        if smooth == "none" or smooth in [str(c) for c in SMOOTH_CHOICES if c is not None]:
+            self.smooth_var.set(smooth)
+        ranges = data.get("ranges")
+        if isinstance(ranges, list) and ranges:
+            parsed: List[Tuple[float, float]] = []
+            for item in ranges:
+                if isinstance(item, (list, tuple)) and len(item) == 2:
+                    try:
+                        lo, hi = float(item[0]), float(item[1])
+                        if hi > lo >= 0:
+                            parsed.append((lo, hi))
+                    except (TypeError, ValueError):
+                        continue
+            if parsed:
+                self.ranges = parsed
+        self.log_plot_var.set(bool(data.get("log_plot", False)))
+        self.open_pdf_var.set(bool(data.get("open_pdf", True)))
+        self.compton_var.set(bool(data.get("compton", True)))
+        mode = str(data.get("compton_mode") or COMPTON_MODES[0]).strip().lower()
+        self.compton_mode_var.set(mode if mode in COMPTON_MODES else COMPTON_MODES[0])
+        self.dark_var.set(bool(data.get("dark", False)))
+        self.chain_scheme_var.set(bool(data.get("chain_scheme", True)))
+        self.nuclide_scheme_var.set(bool(data.get("nuclide_scheme", True)))
+        self.header_var.set(bool(data.get("header", True)))
+        self.pdf_logo_var.set(bool(data.get("pdf_logo", True)))
+        self.input_swap_var.set(bool(data.get("input_swap", False)))
+        self.saved_geometry = str(data.get("geometry") or "")
+        zoom = str(data.get("preview_zoom") or "Fit")
+        self.preview_zoom_choice = zoom if zoom in PREVIEW_ZOOM_STEPS else "Fit"
+        zoom_full = str(data.get("preview_zoom_full") or "Fit")
+        self.preview_zoom_choice_full = zoom_full if zoom_full in PREVIEW_ZOOM_STEPS else "Fit"
+        if hasattr(self, "preview_zoom_box"):
+            self.preview_zoom_box.set(self.preview_zoom_choice)
+        if hasattr(self, "dock_view"):
+            self.dock_view["zoom"] = float(PREVIEW_ZOOM_FACTORS.get(self.preview_zoom_choice, 0.0))
+        self._append_log("Preferences loaded: " + SETTINGS_PATH)
+
+    # --- Look (light / dark) ------------------------------------------------
+
+    def _palette(self) -> Dict[str, str]:
+        """Colours for the current look: dark output, or light output on a light or dark window."""
+        if self.dark_var.get():
+            return dict(THEME_DARK)
+        pal = dict(THEME_LIGHT)
+        if self.native_dark:
+            pal.update(THEME_LIGHT_ON_DARK_WINDOW)   # preview keys stay light on purpose
+        return pal
+
+    def _button_colors(self) -> Dict[str, str]:
+        """Button colours for dark output - the look the buttons have in light mode.
+
+        In light mode the buttons are drawn by macOS itself, so they follow the
+        appearance of the window: grey with white text on a dark window, bright
+        with dark text on a light window. "auto" picks the matching variant.
+        """
+        name = DARK_BUTTON_STYLE
+        if name == "auto":
+            name = "native" if self.native_dark else "light"
+        return DARK_BUTTON_COLORS.get(name) or DARK_BUTTON_COLORS["native"]
+
+    def _apply_theme(self) -> None:
+        """Mirrors the whole window: light (default) or dark output mode."""
+        dark = bool(self.dark_var.get())
+        pal = self._palette()
+        style = self.style
+        try:
+            style.theme_use("clam" if dark else self.base_theme)
+        except tk.TclError:
+            pass
+        if dark:
+            style.configure(".", background=pal["panel"], foreground=pal["fg"],
+                            fieldbackground=pal["field"], bordercolor=pal["border"],
+                            lightcolor=pal["border"], darkcolor=pal["border"],
+                            troughcolor=pal["trough"], relief="flat")
+            for name in ("TLabel", "TFrame", "TCheckbutton", "TRadiobutton",
+                         "TEntry", "TCombobox", "TScrollbar", "TSpinbox", "TLabelframe"):
+                style.configure(name, background=pal["panel"], foreground=pal["fg"],
+                                fieldbackground=pal["field"], bordercolor=pal["border"],
+                                lightcolor=pal["border"], darkcolor=pal["border"],
+                                troughcolor=pal["trough"])
+            style.configure("TLabelframe.Label", background=pal["panel"],
+                            foreground=pal["accent"])
+            style.map("TCombobox",
+                      fieldbackground=[("readonly", pal["field"])],
+                      foreground=[("readonly", pal["fg"])],
+                      selectbackground=[("readonly", pal["field"])],
+                      selectforeground=[("readonly", pal["fg"])])
+            # Buttons: they keep the look they have in light mode (see
+            # DARK_BUTTON_STYLE above) - 1 px outline instead of the clam bevel,
+            # the inner padding of the native buttons and a readable face colour.
+            btn = self._button_colors()
+            style.configure("TButton", background=btn["face"], foreground=btn["text"],
+                            bordercolor=btn["edge"], lightcolor=btn["face"],
+                            darkcolor=btn["face"], focuscolor=btn["face"],
+                            relief="flat", borderwidth=1, padding=DARK_BUTTON_PADDING)
+            style.map("TButton",
+                      background=[("active", btn["hover"]), ("pressed", btn["pressed"]),
+                                  ("disabled", btn["off_face"])],
+                      foreground=[("disabled", btn["off_text"])])
+        else:
+            # theme_use(base_theme) above already restores the original look.
+            pass
+        self.root.configure(bg=pal["panel"])
+        self.left_canvas.configure(bg=pal["bg"])
+        if self.header_frame is not None:
+            self.header_frame.configure(bg=pal["panel"])
+            if self.header_label is not None:
+                self.header_label.configure(bg=pal["panel"])
+        if self.header_caption is not None:
+            # The description text right of the banner follows the palette.
+            self.header_caption.configure(bg=pal["panel"])
+            if self.header_caption_title is not None:
+                self.header_caption_title.configure(bg=pal["panel"], foreground=pal["fg"])
+            if self.header_caption_body is not None:
+                self.header_caption_body.configure(bg=pal["panel"], foreground=pal["muted"])
+        for box in (self.nuc_listbox, self.range_listbox):
+            box.configure(bg=pal["field"], fg=pal["fg"], selectbackground=pal["select"],
+                          selectforeground=pal["fg"], highlightbackground=pal["border"],
+                          disabledforeground=pal["muted"])
+        self.preview_label.configure(bg=pal["preview"])
+        try:
+            self.preview_frame.configure(background=pal["preview_frame"])
+        except tk.TclError:
+            pass
+        full = self.full_view
+        if full is not None and self._alive(full["top"]):
+            full["label"].configure(bg=pal["preview"])
+            try:
+                full["frame"].configure(background=pal["preview_frame"])
+                full["top"].configure(background=pal["panel"])
+            except tk.TclError:
+                pass
+        # The log follows the window: white on dark grey, black on white in a
+        # light window - unless dark output is selected.
+        self.log_text.configure(bg=pal["log_bg"], fg=pal["log_fg"],
+                                insertbackground=pal["log_fg"],
+                                selectbackground=pal["select"],
+                                selectforeground=pal["log_fg"])
+        readme = self.readme_view
+        if readme is not None and self._alive(readme["top"]):
+            # The ReadMe window follows the look too (it may stay open while
+            # 'Dark output' is switched).
+            try:
+                readme["top"].configure(background=pal["panel"])
+                if readme.get("text") is not None:
+                    readme["text"].configure(bg=pal["log_bg"], fg=pal["log_fg"],
+                                             insertbackground=pal["log_fg"],
+                                             selectbackground=pal["select"],
+                                             selectforeground=pal["log_fg"])
+                if readme.get("muted") is not None:
+                    readme["muted"].configure(foreground=pal["muted"])
+            except (tk.TclError, TypeError, AttributeError):
+                pass
+        for label in (self.sample_label, self.background_label, self.nuc_note,
+                      self.nuc_info, self.output_note, self.compton_note, self.input_note,
+                      self.log_hint, self.status_label, self.version_label):
+            if not self._label_fg:
+                try:
+                    self._label_fg[id(label)] = str(label.cget("foreground"))
+                except tk.TclError:
+                    pass
+            try:
+                label.configure(foreground=(pal["muted"] if (dark or self.native_dark)
+                                            else self._label_fg.get(id(label), pal["muted"])))
+            except tk.TclError:
+                pass
+        if not dark:
+            self._refresh_input_labels()   # keeps the sample/background status colours
+
+    def _on_close(self) -> None:
+        self._save_settings()
+        self.root.destroy()
+
+    def run(self) -> None:
+        self.root.mainloop()
+
+
+def main() -> None:
+    app = GammaGui()
+    app.run()
+
+
+if __name__ == "__main__":
+    main()
