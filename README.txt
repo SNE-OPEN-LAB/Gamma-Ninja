@@ -94,7 +94,7 @@ row and the Auto Detect button:
   2 Decay chain (overlay + calibration)
      none / Th232 / U238 / U235, variant selectable. A chain calibrates the
      axis and draws every line of the series. "Scheme page" adds the extra
-     page with the whole series (half-lives, alpha and beta arrows, the
+     page with the dominant chain (half-lives, alpha and beta arrows, the
      gamma lines used in this run marked in gold).
 
   3 Single nuclides (multi-select)
@@ -181,7 +181,7 @@ on. When a calibration is applied (decay chain or "calibrate" nuclides),
 an extra "unfitted" page comes along: overlay at the literature energies,
 axis without correction, no score table. The score table appears on the
 main page when the calibration fits, and with a chain and "Scheme page"
-the page of the whole decay series is added. Each page title names the
+the page of the dominant decay chain is added. Each page title names the
 range, the overlay and the calibration; the legend and the status box
 ("fitted" / "unfitted" / "log") sit in the header to the right of the
 title, not over the spectrum. Peak labels (nuclide, energy, intensity)

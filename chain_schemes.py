@@ -2,7 +2,7 @@
 """Zerfallsreihen-Schema als PDF-Seite fuer Gamma-Ninja (net.pdf).
 
 Eine Seite pro gewaehlter Zerfallsreihe, direkt nach den Spektrum-Seiten:
-die KOMPLETTE Kette (auch die Nuklide ohne eigene Gamma-Linien), als Kaesten
+der DOMINANTE Weg der Kette (auch die Nuklide ohne eigene Gamma-Linien), als Kaesten
 mit Name und Halbwertszeit. Pfeile wie in den Vorlagen aus Schemes/:
 
   alpha     = diagonaler Pfeil nach rechts unten  (A -4, Z -2)
@@ -127,7 +127,7 @@ CHAIN_SCHEMES: Dict[str, Dict[str, object]] = {
         "end_en": "stable end member: Pb-207",
         "nodes": {
             "U235": (235, 92, "7.04e+8 y", True, False),
-            "Th231": (235, 90, "25.52 h", True, False),
+            "Th231": (231, 90, "25.52 h", True, False),   # A=231 (alpha-Tochter von U-235): die Spalte von Pa231, nicht die von U235
             "Pa231": (231, 91, "3.28e+4 y", True, False),
             "Ac227": (227, 89, "21.77 y", True, False),
             "Th227": (227, 90, "18.72 d", True, False),
@@ -330,7 +330,7 @@ def save_chain_scheme_page(
     series_label: str = "",
     variant_label: str = "",
 ) -> int:
-    """Zeichnet die komplette Zerfallsreihe als eine Seite.
+    """Zeichnet den dominanten Weg der Zerfallsreihe als eine Seite.
 
     pdf_pages       matplotlib-PdfPages -> Seite haengt sich ans PDF.
     out_path        sonst: PNG-/SVG-Datei.
@@ -382,7 +382,7 @@ def save_chain_scheme_page(
     note = str(variant_notes.get(str(variant or ""), "")) or ""
     title = f"Decay chain scheme: {series}" + (f"  [{vlabel}]" if vlabel else "")
     title, title_fs = _fit_text(title, W - 40.0, 10.5, min_fs=8.0, bold=True)
-    sub = ("whole chain, also nuclides without own gamma lines  |  name and "
+    sub = ("dominant chain, also nuclides without own gamma lines  |  name and "
            "half-life in the box  |  " + str(scheme["end_en"]))
     sub, sub_fs = _fit_text(sub, W - 44.0, 7.6, min_fs=5.8)
     note_fs = 7.2

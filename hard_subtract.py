@@ -13487,7 +13487,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--no-lines-sheet", action="store_true",
                         help="do not produce the line overview sheet (net_lines.png) with all lines of the decay chains and reference nuclides.")
     parser.add_argument("--no-chain-scheme", action="store_true",
-                        help="no scheme page for the selected decay chain. The scheme page shows the whole chain (even without gamma lines) directly after the spectrum pages; the nuclides with gamma lines of this variant are outlined brightly, and for 'chem-sptd' the missing chain members are only indicated in grey.")
+                        help="no scheme page for the selected decay chain. The scheme page shows the dominant chain (also nuclides without own gamma lines) directly after the spectrum pages; the nuclides with gamma lines of this variant are outlined brightly, and for 'chem-sptd' the missing chain members are only indicated in grey.")
     parser.add_argument("--no-nuclide-scheme", action="store_true",
                         help="no scheme pages for the selected single nuclides. The reduced decay scheme page shows the nuclide with its decay branches (beta / EC / alpha), the levels of the daughter nuclides and the gamma transitions directly after the spectrum pages; the gamma lines used in the evaluation are highlighted in gold.")
     parser.add_argument("--plot-width", type=int, default=1200,
@@ -13879,7 +13879,7 @@ def append_chain_scheme_pages(
     height: int,
 ) -> int:
     """Eine Schema-Seite pro gewaehlter Zerfallsreihe, direkt nach den
-    Spektrum-Seiten: ganze Kette inkl. Nuklide ohne Gamma-Linien, die
+    Spektrum-Seiten: dominante Kette inkl. Nuklide ohne Gamma-Linien, die
     Gamma-Nuklide dieser Variante leuchtend markiert (chain_schemes.py)."""
     if not chain_specs:
         return 0
@@ -16587,7 +16587,7 @@ def main() -> None:
                       file=sys.stderr)
 
         # --- Schema-Seite der gewaehlten Zerfallsreihe(n) ------------------
-        # Ganze Kette (auch ohne eigene Gamma-Linien), direkt nach den
+        # Dominante Kette (auch ohne eigene Gamma-Linien), direkt nach den
         # Spektrum-Seiten; die Nuklide mit Linien dieser Variante leuchtend
         # markiert, bei 'chem-sptd' die fehlenden Kettenglieder nur grau angedeutet.
         if chain_specs and not args.no_chain_scheme:

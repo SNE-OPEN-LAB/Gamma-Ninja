@@ -886,12 +886,12 @@ class GammaGui:
             sec2, text="", wraplength=390, foreground="#555555", justify="left")
         self.chain_extra_note.pack(anchor="w", padx=8, pady=(0, 4))
         self.scheme_box = ttk.Checkbutton(
-            sec2, text="Scheme page in the PDF (whole chain, gamma nuclides marked)",
+            sec2, text="Scheme page in the PDF (dominant chain, gamma nuclides marked)",
             variable=self.chain_scheme_var)
         self.scheme_box.pack(anchor="w", padx=8, pady=(0, 2))
         self.scheme_note = ttk.Label(
             sec2,
-            text=("Scheme page after the spectrum pages: the complete series with "
+            text=("Scheme page after the spectrum pages: the dominant chain with "
                   "half-lives and alpha / beta arrows. Gold box = nuclide whose "
                   "gamma lines this variant uses (strongest line in keV in the box), "
                   "teal = gamma emitter outside the fitted list, grey dashed = "
