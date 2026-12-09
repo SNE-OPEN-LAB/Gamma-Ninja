@@ -10,12 +10,12 @@ get several PDF pages as the result.
 > semiconductor spectra will produce unreliable peak counts and nuclide
 > assignments.
 
-**Version V0.22** (01.12.2026) · Author: SNE-OPEN LAB · Interface and engine
-work: QWEN3.8 FlashNext · Code checked for third-party content (SBOM) by SCANOSS.
+**Version V0.23** (09.12.2026) · Author: SNE-OPEN LAB · Interface and engine
+work: QWEN3.8 FlashNext & QWEN4 35B · Code checked for third-party content (SBOM) by SCANOSS.
 
 AI ASSISTED ENGINEERING:
 Not Just Prompt Slop - This software was built through rigorous iteration. 
-The stats: ~23k lines of Python, 130 compute hours, and 48 hours of human interaction (v0.22) dedicated to bug fixing, testing,refinement and verification. It is a testament to the effort required to build real software with AI. As an ongoing project, this app is a beta-version release — stay tuned for future iterations focused on troubleshooting and enhancement. You can still expect bugs & mistakes - but we are on it to fix it.
+The stats: ~24k lines of Python, 140 compute hours, and 60 hours of human interaction (v0.23) dedicated to bug fixing, testing,refinement and verification. It is a testament to the effort required to build real software with AI. As an ongoing project, this app is a beta-version release — stay tuned for future iterations focused on troubleshooting and enhancement. You can still expect bugs & mistakes - but we are on it to fix it.
 
 ![Gamma Ninja GUI](assets/screenshot.jpg)
 
@@ -162,13 +162,65 @@ requirements.txt  LICENSE   install list, license
 
 1 spectra in `INPUT` · 2 decay chain (overlay + calibration) · 3 single
 nuclides with a role each (ROI/FWHM, calibrate, overlay) · 4 smoothing ·
-5 plot ranges and log views · 6 Compton pattern and dark output · Run analysis
-· Auto Detect · preview of every PDF page in the window · File / Settings /
-Help menus.
+5 plot ranges and log views · 6 Compton pattern analysis.
+Below section 1 the **Analysis Options** box holds the three ways to read a
+spectrum: **Auto Detect**, **Manual Overlay** (the old "Run analysis") and
+**Interactive Mode** (V0.23). "Dark output" and "Open PDF afterwards" sit in
+the top-right row of the window. Preview of every PDF page in the window ·
+File / Settings / Help menus.
+
+## Interactive Mode (V0.23)
+
+"Interactive Mode" opens the net spectrum in its own window: pan with the
+right mouse button (drag), zoom with the wheel, "Reset view" restores the
+view and "Reset calibration" drops the axis fit and all calibration anchors
+(the marks stay). Hovering shows a small info
+box that travels with the cursor - the energy at the cursor and the likely
+nuclides with a score 0-100 (match window of the resolution model × line
+strength; a chain member is named as such, e.g. Pb212 shows
+[thorium series]); a signal of a decay chain names the series and its score and
+marks the fellow signals of the series as long as you hover. A left click
+marks the signal (NA1, NA2, ...) and opens the selection box: pick a
+proposed nuclide, or type one in as an override (its line list appears),
+then "calibrate" (crowbar method: one anchor = offset, two = linear,
+three+ = polynomial; the box lists every nuclide whose line falls inside the
+match window, scrollable, each with its score). When the picked nuclide is a
+chain member, "chain auto + calibrate" asks whether the dominant signals of
+the chain (rel. strength >= 0.2) shall be assigned to the peaks that carry
+them and the axis calibrated over all of them. The anchors are marked with a
+green ring; deleting a mark falls back to the remaining anchors. The interactive window clips negative net counts to 0 like the other
+modes via the section-1 checkbox "Clip negative net counts to 0" (all
+analysis modes, engine --clip); the candidate lists and the PDF name the
+Barium K X-ray of a Cs-137 sample "Ba-X" ("Ba" works as an override);
+the "Matrix mode" checkbox (top-right) switches the whole app - PDF
+included (--matrix) - to green on black while functional colours keep
+their meaning.
+The interactive window adds a "Log y-axis" checkbox (symlog, like the
+PDF's log views); its inventory smooths once, like the auto path.
+Re-clicking a mark reopens its box for edits; both hover/selection
+boxes hang with the cursor as bottom-left corner (above the click).
+The window starts full screen; the hover lists the whole matched chain
+line by line (tick = peak present, dash = absent), using the auto
+"reaches it too" window; the hover/selection boxes are embedded panels
+placed over the plot (no OS windows, V0.23.3).
+The report's annotations follow the Auto Detect look (dashed vertical line,
+label at its top); a mark can switch to "ROI + FWHM", which draws it like the
+manual overlay mode (red area, FWHM line, triangle) and adds FWHM/ROI to the
+table; an interactively evaluated chain adds its decay-scheme page to the report. "keep NA / no selection" leaves the mark
+unassigned; existing marks can be clicked again (assign / delete / calibrate).
+"While an offset calibration is active" the info box shows old and new
+suggestions side by side with their scores. "To PDF report" ends the mode
+and writes the report PDF (`<date>_interactive.pdf`): page 1 the spectrum
+with the table of your signals (centroid, delta, FWHM, ROI counts; an NA
+without a selection lists its best candidates with score and delta), then
+the zoom pages of section 5, the scheme pages of the selected nuclides, the
+line overview of chains and reference nuclides, and the console report.
+Sections 4 & 5 shape the report only; the window shows the census-smoothed
+spectrum. X asks before discarding.
 
 ## Auto Detect
 
-"Auto Detect" (next to "Run analysis") needs no selection at all. It works in
+"Auto Detect" (in the Analysis Options box) needs no selection at all. It works in
 one fixed order, shows what it finds and **applies nothing**: no fit, no ROI, no
 FWHM evaluation. Everything it found is in the PDF and in `auto_detect.csv`;
 the window itself proposes nothing.
@@ -270,6 +322,7 @@ soon as it is in the folder. Settings → "Hide page logo" switches the seal off
 | V0.20 | decay-scheme pages with readable rare-branch labels and our own text, spectrum peak labels anchored on the peak |
 | V0.21 | Compton pattern names its peak; manual mode can fit the axis over all chosen lines |
 | V0.22 | Auto Detect: one fingerprint window per decay chain, axis notes carry their own signal lines, a series that only borrows another series' fingerprint is named and held below the line - single nuclides untouched |
+| V0.23 | Interactive Mode: net spectrum in its own window with pan and zoom, hover shows likely nuclides with a score, left click marks NA1, NA2, ... and opens the selection box (candidate / override / calibrate, crowbar method offset-linear-poly, green ring = calibration anchor, chain fingerprint as hover hint); report PDF with the user's signal table; markers sit exactly at the clicked position (no snap) and on the spectrum line (interpolated); chain members are named in the candidate lists; start buttons moved into the "Analysis Options" box below section 1, "Dark output" and "Open PDF afterwards" to the top-right row |
 
 The running version number sits small and grey in the bottom-right corner of the
 window and in the title of the ReadMe window.
@@ -278,7 +331,7 @@ window and in the title of the ReadMe window.
 
 Open source — see `LICENSE` (MIT) for the code, and `DATA_SOURCES.txt` for the
 reference data. Author: SNE-OPEN LAB. Interface and engine work: QWEN3.8
-FlashNext. Source checked for third-party content (SBOM) by SCANOSS. The nuclide
+FlashNext & QWEN4 35B. Source checked for third-party content (SBOM) by SCANOSS. The nuclide
 data comes from published reference tables (BIPM-5 "Table of Radionuclides",
 ICRP); it is stored locally in `schemes_bipm.json`, `bipm_extra.py` and
 `nuclide_schemes*.py`. These are the values themselves (half-lives, branches,

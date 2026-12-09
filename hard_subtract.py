@@ -5620,6 +5620,33 @@ def apply_dark_plot_mode() -> None:
     })
 
 
+def apply_matrix_plot_mode() -> None:
+    """Matrix mode in the output (V0.23): black background, glowing green
+    text, ticks and grid - the terminal look. The plot mode stays "dark" so
+    scheme pages and seals keep their dark geometry; only the colours change.
+    Functional colours (nuclide/chain marks) are chosen by the drawing code
+    and stay as in dark mode - the legends keep their meaning."""
+    global PLOT_MODE
+    PLOT_MODE = "dark"
+    if not HAS_MATPLOTLIB:
+        return
+    import matplotlib as mpl
+    mpl.rcParams.update({
+        "figure.facecolor": "#000000",
+        "axes.facecolor": "#000000",
+        "savefig.facecolor": "#000000",
+        "text.color": "#00ff66",
+        "axes.labelcolor": "#00ff66",
+        "axes.edgecolor": "#00aa44",
+        "xtick.color": "#00cc55",
+        "ytick.color": "#00cc55",
+        "grid.color": "#005522",
+        "patch.facecolor": "#00ff66",
+        "legend.facecolor": "#000000",
+        "legend.edgecolor": "#00aa44",
+    })
+
+
 # ---------------------------------------------------------------------------
 # Logarithmische y-Achse (optionale Zusatz-Ansichten, --log-plot)
 # ---------------------------------------------------------------------------
@@ -13482,6 +13509,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
                         help="do not draw the table under the plot.")
     parser.add_argument("--plot-format", choices=["png", "svg", "pdf"], default="pdf",
                         help="plot format (default: PDF). PDF produces ONE multi-page PDF file with all plots (unfitted, calibrated, zooms, line overview sheet) as pages. PNG/SVG as before (PNG only with matplotlib).")
+    parser.add_argument("--matrix", action="store_true",
+                        help="matrix mode in the output: black pages, glowing "
+                             "green text and grid (the terminal look); the "
+                             "functional colours stay as in dark mode.")
     parser.add_argument("--dark", action="store_true",
                         help=("dark output: black background, white text, light green spectrum curve (PDF pages, PNG plots, line overview sheet, report pages)"))
     parser.add_argument("--no-lines-sheet", action="store_true",
@@ -13504,6 +13535,12 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
                         help="(kept for compatibility) Auto Detect stays an indication only - that is the default already, so this flag changes nothing.")
     parser.add_argument("--auto-variants", type=int, default=AUTO_SHOW_VARIANTS,
                         help="how many Auto Detect offers the window lists (A, B, C ...).")
+    parser.add_argument("--interactive", type=str, default=None, metavar="SPEC.json",
+                        help="interactive mode (V0.23): build the report PDF from a mouse-marked "
+                             "session. The JSON spec carries the two spectra, the smoothing and the "
+                             "plot ranges of the window, and every mark the user set (position, "
+                             "assigned nuclide or line, calibration anchors). No peak search, no "
+                             "chain/nuclide prompt: the user's marks drive the report.")
     parser.add_argument("--auto-smooth", type=int, default=AUTO_DETECT_SMOOTH,
                         help="smoothing window of the Auto Detect peak inventory, in bins (30 = the 'Smooth 30' of the window). Independent of --smooth, which plot, ROI and CSV use.")
     parser.add_argument("--auto-min-half-life", type=float, default=AUTO_MIN_HALFLIFE_DAYS,
@@ -14098,9 +14135,609 @@ def build_result_pdf_stem(
     return stem or stamp
 
 
+# ---------------------------------------------------------------------------
+# V0.23 - Interactive mode: the user reads the spectrum with the mouse.
+#
+# The window (gui/hard_subtract_gui.py, class InteractiveModeWindow) lets the
+# user hover the net spectrum, mark signals with the left mouse button
+# ("NA1", "NA2", ...), assign a nuclide from the integrated database - or type
+# one in as an override - and calibrate the axis on the assigned lines
+# (crowbar method: one anchor = offset, two = linear, three+ = polynomial).
+# Everything the engine needs for the report is packed in one JSON spec by the
+# window; --interactive <spec> turns this file into the PDF.
+# ---------------------------------------------------------------------------
+
+INTERACTIVE_SMOOTH_WINDOW = AUTO_DETECT_SMOOTH   # census smoothing of the hover window
+INTERACTIVE_CALIB_MAX_DEGREE = CALIB_MANUAL_MULTI_MAX_DEGREE
+
+
+def interactive_line_index() -> List[Tuple[float, str, float, str]]:
+    """(line energy, nuclide key, relative strength 0..1, label override) of
+    every known single nuclide, sorted by energy - built once, the hover
+    lookup is a bisect. Chain members are in the list on purpose (a chain
+    line can be the answer); the chains themselves are answered by
+    interactive_chain_hints. The label override names the X-ray lines the way
+    the manual pages name them: the 37.3 keV line of cs137 is Barium K
+    radiation, shown as "Ba-X" (NUCLIDE_XRAY_LINE_NAMES) - the key stays
+    cs137 so selection and calibration stay on the real nuclide."""
+    cache = getattr(interactive_line_index, "_cache", None)
+    if cache is None:
+        rows: List[Tuple[float, str, float, str]] = []
+        for key in sorted(NUCLIDES.keys(), key=str.lower):
+            if key in DECAY_CHAINS:
+                continue
+            try:
+                lines = auto_detect_nuclide_lines(key)
+            except Exception:
+                lines = []
+            xrays = tuple(NUCLIDE_XRAY_COMPLEMENTS.get(key) or ())
+            xname = str(NUCLIDE_XRAY_LINE_NAMES.get(key) or "")
+            for e, a in lines:
+                ef = float(e)
+                lbl = ""
+                if xname and any(abs(ef - float(x)) <= 1.0 for x in xrays):
+                    lbl = xname
+                rows.append((ef, key, float(a), lbl))
+        rows.sort(key=lambda t: t[0])
+        cache = (rows, [r[0] for r in rows])
+        interactive_line_index._cache = cache
+    return cache  # type: ignore[return-value]
+
+
+def interactive_window_keV(energy: float, model: Optional[ResolutionModel]) -> float:
+    """Match window for one hovered energy, same recipe as the Auto Detect
+    window (auto_detect_match_window) but without a measured peak: the
+    resolution model at this energy, bounded like the engine does."""
+    e = max(float(energy), 1.0)
+    f_model = (model.fwhm(e) if model is not None else None) or 0.0
+    f = f_model or 4.0
+    floor = AUTO_TOLERANCE_SPAN * e
+    if f_model > 0.0:
+        floor = max(floor, AUTO_MATCH_MIN_WIDTH_SHARE * f)
+    return max(2.0, min(AUTO_MATCH_FWHM_FACTOR * f, AUTO_TOLERANCE_MAX, floor))
+
+
+def interactive_candidates_at(energy: float, model: Optional[ResolutionModel],
+                              limit: int = 6) -> List[Dict[str, object]]:
+    """What one signal could be, best first, score 0..100.
+
+    Score from the two ingredients the Auto Detect match uses - the match
+    window (resolution model at this energy) and the relative line strength:
+    55 x position quality inside the window + 45 x strength. Position leads:
+    the hovered energy is what we ask about; a strong line 15 keV away must
+    not bury the weak line that sits exactly on the signal (Ac228 338.3 in a
+    Th232 spectrum). A light single-peak variant (no fingerprint, no
+    completeness): the hover box only offers, the user decides."""
+    e = float(energy)
+    if e <= 0.0:
+        return []
+    w = interactive_window_keV(e, model)
+    rows, xs = interactive_line_index()
+    i = bisect.bisect_left(xs, e - w)
+    best: Dict[str, Dict[str, object]] = {}
+    for j in range(i, len(rows)):
+        le, key, amp, lbl_over = rows[j]
+        d = le - e
+        if d > w:
+            break
+        if abs(d) <= w:
+            # per nuclide the NEAREST line in the window wins - a nuclide with
+            # two lines inside one match window must not be judged by the
+            # farther one (wrong line, wrong delta, wrong score)
+            old = best.get(key)
+            if old is None or abs(d) < abs(float(old["delta"])):
+                pos = max(0.0, 1.0 - abs(d) / w)
+                best[key] = {
+                    "nuclide": key,
+                    "label": lbl_over or nuclide_label(key), "line": le,
+                    "amp": amp, "delta": d, "score": 55.0 * pos + 45.0 * amp,
+                    "chain": interactive_chain_labels(key),
+                }
+    out = sorted(best.values(), key=lambda c: (-float(c["score"]), float(c["delta"])))
+    return out[:max(1, int(limit))]
+
+
+def interactive_nuclide_lines(key: str) -> List[Tuple[float, float]]:
+    """Line list for the override preview of one nuclide (window side)."""
+    try:
+        return auto_detect_nuclide_lines(key)
+    except Exception:
+        return []
+
+
+def interactive_chain_labels(key: str, limit: int = 2) -> str:
+    """Compact names of the decay chain(s) a nuclide belongs to ('Th232'),
+    '' when it is no chain member. Read from the chain line lists via
+    auto_detect_chain_member_of - the membership table the Auto Detect uses.
+    The interactive window names chain members as such in its candidate
+    lists (e.g. Pb212 in a Th232 spectrum)."""
+    try:
+        table = auto_detect_chain_member_of()
+    except Exception:
+        return ""
+    out: List[str] = []
+    for ck, _cv in table.get(str(key), []):
+        lbl = CHAIN_DISPLAY_NAMES_EN.get(str(ck), str(ck))
+        if lbl not in out:
+            out.append(lbl)
+        if len(out) >= max(1, int(limit)):
+            break
+    return ", ".join(out)
+
+
+def interactive_fit_calibration(
+    anchors: List[Tuple[float, float]],
+) -> Optional[Dict[str, object]]:
+    """Axis fit from the user's calibration anchors (measured x, line keV).
+
+    Crowbar rule of V0.23: one anchor -> constant offset, two -> straight
+    line, three or more -> polynomial (degree capped by the engine's manual
+    limit). Unlike the automatic anchors there is NO plausibility rejection:
+    the user knows the sample, the guard is the degree cap alone."""
+    pts = sorted((float(a), float(b)) for a, b in anchors)
+    n = len(pts)
+    if n == 0:
+        return None
+    if n == 1:
+        return {"degree": 0, "coef": [pts[0][1] - pts[0][0]],
+                "model": "interactive: constant offset", "anchors": pts}
+    deg = 1 if n == 2 else min(2, int(INTERACTIVE_CALIB_MAX_DEGREE))
+    coef = _polyfit_wls([(x, e, 1.0) for x, e in pts], deg)
+    if coef is None:
+        return None
+    name = ("interactive: linear (gain + offset)" if deg == 1
+            else f"interactive: polynomial degree {deg}")
+    return {"degree": deg, "coef": coef, "model": name, "anchors": pts}
+
+
+def interactive_apply_fit(fit: Optional[Dict[str, object]], x: float) -> float:
+    """Corrected energy on the current axis (raw energy -> calibrated)."""
+    if not fit:
+        return float(x)
+    coef = fit.get("coef") or [0.0]
+    if int(fit.get("degree", 0)) == 0:
+        return float(x) + float(coef[0])
+    return _poly_eval(coef, float(x))
+
+
+def interactive_invert_fit(fit: Optional[Dict[str, object]], corrected: float,
+                           lo: float, hi: float) -> float:
+    """Raw energy belonging to a corrected one (the click lands on the
+    calibrated axis; the mark stores the raw position)."""
+    if not fit:
+        return float(corrected)
+    if int(fit.get("degree", 0)) == 0:
+        return float(corrected) - float((fit.get("coef") or [0.0])[0])
+    lo_f, hi_f = float(lo), float(hi)
+    for _ in range(60):
+        mid = 0.5 * (lo_f + hi_f)
+        if interactive_apply_fit(fit, mid) < corrected:
+            lo_f = mid
+        else:
+            hi_f = mid
+    return 0.5 * (lo_f + hi_f)
+
+
+def interactive_chain_hints(
+    peaks: List[Dict[str, float]],
+    model: Optional[ResolutionModel],
+    axis_lo: float,
+    axis_hi: float,
+) -> Dict[int, List[Tuple[str, float, List[str]]]]:
+    """peak index -> [(chain label, score, [NA ids of the matched peaks])].
+
+    The Auto Detect fingerprint machinery, answered per peak: the inventory's
+    chains are matched once, then every matched peak carries the hint of the
+    series it belongs to. Used by the hover box of the interactive window."""
+    for i, p in enumerate(peaks, start=1):
+        p.setdefault("na_id", f"NA{i}")
+    hints: Dict[int, List[Tuple[str, float, List[str]]]] = {}
+    try:
+        chains, _nucl, _skip = auto_detect_candidates(peaks, model, axis_lo, axis_hi)
+    except Exception:
+        chains = []
+    for cand in chains:
+        key = str(cand.get("key") or "")
+        var = str(cand.get("variant") or "")
+        try:
+            score = float(auto_detect_effective(cand)[0])
+        except Exception:
+            score = 0.0
+        # The candidates' own "matched" list is the greedy-owner-filtered one
+        # (auto_detect_score_candidate rewrites it: a single nuclide can claim
+        # a peak away from the series), so the hint recomputes the RAW match
+        # of the chain - what the fingerprint actually reaches here.
+        try:
+            lines2 = [(float(e), float(a)) for _n, e, a in chain_lines(key, var)]
+            groups = auto_detect_line_groups(
+                lines2, model, axis_lo, axis_hi,
+                xray_lines=list(NUCLIDE_XRAY_COMPLEMENTS.get(key) or []),
+                strong_signals=chain_strong_signals(key, var))
+            res_raw = auto_detect_match_peaks(groups, peaks, model,
+                                              fingerprint=True)
+        except Exception:
+            continue
+        hits = (list(res_raw.get("matched") or [])
+                + list(res_raw.get("in_blob") or []))
+        if not hits:
+            continue
+        if score <= 0.0 and groups:
+            # the fingerprint view can zero a candidate on odd spectra; for
+            # the hover hint fall back to the share of the chain's strong
+            # lines that stand on a peak - same question, plainer measure
+            strong_ids = {id(g) for g in groups if auto_group_strong(g)}
+            hit_ids = {id(h["group"]) for h in hits
+                       if auto_group_strong(h["group"])}
+            if strong_ids:
+                score = 100.0 * len(hit_ids & strong_ids) / len(strong_ids)
+        ids: List[str] = []
+        for h in hits:
+            pi = int(h["peak_idx"])
+            if 0 <= pi < len(peaks):
+                nid = str(peaks[pi].get("na_id") or "")
+                if nid and nid not in ids:
+                    ids.append(nid)
+        label = str(cand.get("label") or cand.get("key") or "chain")
+        # every line of the series with the NA it stands on: a peak within
+        # the match window of the line marks it - the "the chain reaches it
+        # too" view of the auto report. The claimed-match list alone was too
+        # strict for U238_weak: NA4 (280.7) sits 14.5 keV off Pb214 295.2 and
+        # is settled for the chain there, so it must show as a chain signal.
+        lines_status: List[Tuple[float, str]] = []
+        all_ids: List[str] = list(ids)
+        for _nm, le, _amp in chain_lines(key, var):
+            le_f = float(le)
+            w = interactive_window_keV(le_f, model)
+            na = ""
+            for i, p in enumerate(peaks):
+                pc = float(p.get("x_centroid") or p.get("x") or 0.0)
+                nid = str(p.get("na_id") or "")
+                if nid and abs(pc - le_f) <= w:
+                    na = nid
+                    if nid not in all_ids:
+                        all_ids.append(nid)
+                    break
+            lines_status.append((le_f, na))
+        # position quality of the strong hits (mean |delta| / window): at NaI
+        # resolution two series can score equal (Th232 583.2 sits inside the
+        # window of a Bi214 609.3 peak) - the nearer series then wins
+        strong_hits = [h for h in hits if auto_group_strong(h["group"])]
+        pos_q = 0.0
+        if strong_hits:
+            pos_q = sum(
+                float(h.get("abs_delta", 0.0))
+                / max(float(h.get("tol", 1.0)), 1e-9)
+                for h in strong_hits) / len(strong_hits)
+        for h in hits:
+            pi = int(h["peak_idx"])
+            if 0 <= pi < len(peaks):
+                hints.setdefault(pi, []).append(
+                    (label, score, all_ids, pos_q, lines_status))
+    # per peak: the series with the HIGHEST score first, no evidence (score
+    # 0) left out. A Th232 line that happens to land in the window of a Bi214
+    # peak (583.2 vs 609.3) scores low and must never be shown as the match
+    # of an U-238 sample - the hover box names the best one, first.
+    for pi in list(hints.keys()):
+        kept = [t for t in hints[pi] if float(t[1]) > 0.0]
+        kept.sort(key=lambda t: (-float(t[1]), float(t[3]) if len(t) > 3 else 0.0))
+        if kept:
+            hints[pi] = kept
+        else:
+            del hints[pi]
+    return hints
+
+
+def interactive_peak_stats(
+    energies: List[float], ys: List[float], x_center: float, radius_keV: float,
+) -> Optional[Tuple[float, float, float]]:
+    """(centroid, FWHM, ROI counts) of one marked signal around x_center on
+    the given series. Parabolic centroid, half-maximum width, ROI = +-1.5 x
+    FWHM - the same numbers the table of the report prints."""
+    n = len(energies)
+    if n < 3:
+        return None
+    lo_i = bisect.bisect_left(energies, x_center - radius_keV)
+    hi_i = bisect.bisect_right(energies, x_center + radius_keV)
+    if hi_i - lo_i < 3:
+        return None
+    k = max(range(lo_i, hi_i), key=lambda i: ys[i])
+    yk = float(ys[k])
+    if yk <= 0.0:
+        return None
+    frac = 0.0
+    if 0 < k < n - 1:
+        y0, y2 = float(ys[k - 1]), float(ys[k + 1])
+        den = y0 - 2.0 * yk + y2
+        if abs(den) > 1e-12:
+            frac = 0.5 * (y0 - y2) / den
+    centroid = energies[k]
+    if 0 < k < n - 1:
+        centroid = energies[k] + frac * (energies[k + 1] - energies[k])
+    half = yk / 2.0
+    l = k
+    while l > 0 and float(ys[l]) > half:
+        l -= 1
+    r = k
+    while r < n - 1 and float(ys[r]) > half:
+        r += 1
+    fwhm = max(0.0, energies[r] - energies[l])
+    span = max(fwhm, 1.0) * 1.5
+    roi = sum(float(ys[i]) for i in range(n) if abs(energies[i] - centroid) <= span)
+    return centroid, fwhm, roi
+
+
+def interactive_report(
+    args: argparse.Namespace,
+    spec: Dict[str, object],
+    console_lines: List[str],
+) -> None:
+    """The interactive PDF from a mouse session (spec written by the window)."""
+    print("\n--- Interactive mode: the user's marked signals ---")
+    try:
+        s_rows = load_two_columns(str(spec.get("sample") or ""), 0)
+        b_rows = load_two_columns(str(spec.get("background") or ""), 0)
+    except Exception as exc:
+        print(f"Interactive mode: spectra not readable: {exc}", file=sys.stderr)
+        return
+    n = min(len(s_rows), len(b_rows))
+    if n < 8:
+        print("Interactive mode: the spectra are too short for a report.",
+              file=sys.stderr)
+        return
+    scale = float(spec.get("scale", 1.0) or 1.0)
+    clip_neg = bool(spec.get("clip", True))
+    energies: List[float] = []
+    nets: List[float] = []
+    for i in range(n):
+        energies.append(float(s_rows[i][0]))
+        # the window's clip checkbox drives this spec: negative net counts
+        # clamped to 0 (as in the other modes) or kept, as chosen
+        net_v = float(s_rows[i][1]) - scale * float(b_rows[i][1])
+        if clip_neg:
+            net_v = max(0.0, net_v)
+        nets.append(net_v)
+    energies, nets = _sorted_series(energies, nets)
+    marks = [m for m in (spec.get("marks") or []) if isinstance(m, dict)]
+
+    # OUTPUT: created, never wiped (the spec file lives there as well).
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    output_dir = os.path.join(base_dir, "OUTPUT")
+    try:
+        os.makedirs(output_dir, exist_ok=True)
+    except Exception as exc:
+        print(f"Interactive mode: OUTPUT not writable: {exc}", file=sys.stderr)
+        return
+    net_path = os.path.join(output_dir, "net.csv")
+    write_csv(net_path, list(zip(energies, nets)))
+    print(f"Writing {len(nets)} rows to {net_path}")
+
+    smooth_win = int(float(spec.get("smooth", 0) or 0))
+    disp_ys = smooth_counts(nets, smooth_win) if smooth_win > 1 else list(nets)
+
+    anchors = [(float(m.get("x", 0.0)), float(m["line"]))
+               for m in marks if m.get("calibrate") and m.get("line") is not None]
+    fit = interactive_fit_calibration(anchors)
+    corrected = ([interactive_apply_fit(fit, e) for e in energies] if fit
+                 else list(energies))
+    if fit:
+        print(f"Calibration: {fit['model']} "
+              f"({len(anchors)} anchor(s): "
+              + ", ".join(f"{a[0]:.1f}->{a[1]:.1f} keV" for a in anchors) + ")")
+    else:
+        print("Calibration: none - the axis is the raw one.")
+
+    model = ResolutionModel(float(args.fwhm_at), float(args.fwhm_ref),
+                            float(args.fwhm_exponent))
+
+    annotations: List[Dict[str, object]] = []
+    table_rows: List[List[str]] = []
+    deg = int(fit.get("degree", 0)) if fit else -1
+    calib_short = {0: "offset", 1: "linear"}.get(deg, "raw" if deg < 0 else f"poly{deg}")
+    for m in sorted(marks, key=lambda d: float(d.get("x", 0.0))):
+        na = str(m.get("na") or "NA?")
+        cx_raw = float(m.get("x", 0.0))
+        cx = interactive_apply_fit(fit, cx_raw)
+        radius = max(8.0, 1.5 * (model.fwhm(cx) or 8.0))
+        stats = interactive_peak_stats(corrected, nets, cx, radius)
+        line = m.get("line")
+        key = m.get("nuclide") or None
+        # V0.23.1: the mark sits exactly at the clicked position (no snap);
+        # the stats only supply FWHM and ROI counts around it.
+        centroid = cx
+        if stats is None:
+            fwhm, roi = 0.0, 0.0
+        else:
+            fwhm, roi = float(stats[1]), float(stats[2])
+        delta = (float(line) - centroid) if line is not None else None
+        selected = line is not None and key
+        lbl = nuclide_label(str(key)) if selected else na
+        if selected and line is not None:
+            # the Barium K X-ray of Cs-137 is named after the shell that
+            # radiates (as on the manual pages): the marker says "Ba-X",
+            # not "Cs137" - the nuclide key stays cs137
+            xr = tuple(NUCLIDE_XRAY_COMPLEMENTS.get(str(key)) or ())
+            xnm = str(NUCLIDE_XRAY_LINE_NAMES.get(str(key)) or "")
+            if xnm and any(abs(float(line) - float(x)) <= 1.0 for x in xr):
+                lbl = xnm
+        if bool(m.get("roi_mode")) and fwhm > 0.0:
+            # V0.23: ROI + FWHM representation like the manual overlay mode -
+            # the red area (fill_between), the FWHM line and the triangle at
+            # the tip come from these annotation fields.
+            width_roi = max(2.0 * fwhm, 4.0)
+            roi_lo = centroid - 0.5 * width_roi
+            roi_hi = centroid + 0.5 * width_roi
+            roi = integrate_roi(corrected, nets, roi_lo, roi_hi)
+            peak_y = max([float(v) for i, v in enumerate(nets)
+                          if roi_lo <= corrected[i] <= roi_hi] or [0.0])
+            annotations.append(make_annotation(
+                x=centroid, y=peak_y, detected=True, label=lbl,
+                expected_energy=(float(line) if line is not None else None),
+                fwhm=fwhm,
+                fwhm_left=centroid - 0.5 * fwhm,
+                fwhm_right=centroid + 0.5 * fwhm,
+                fwhm_half_y=0.5 * peak_y,
+                roi_lo=roi_lo, roi_hi=roi_hi, roi_width=width_roi,
+                roi_basis="fwhm", nuclide_key=(str(key) if key else None)))
+            fwhm_txt, roi_txt = f"{fwhm:.1f}", f"{roi:.0f}"
+        else:
+            # V0.23: simple annotation like Auto Detect - dashed vertical line
+            # with the label at its top (foreign + mark_only, the proven
+            # Auto Detect combination).
+            annotations.append(make_annotation(
+                x=centroid, detected=True, mark_only=True, foreign=True,
+                label=lbl,
+                expected_energy=(float(line) if line is not None else None),
+                nuclide_key=(str(key) if key else None)))
+            fwhm_txt, roi_txt = "-", "-"
+        row = [na, lbl + (" (cal)" if m.get("calibrate") else ""),
+               f"{centroid:.1f}",
+               f"{delta:+.1f}" if delta is not None else "-",
+               calib_short, fwhm_txt, roi_txt]
+        if selected:
+            row.append("")
+        else:
+            cands = interactive_candidates_at(centroid, model, limit=3)
+            row.append("; ".join(
+                f"{c['label']} {float(c['line']):.1f} ({float(c['score']):.0f}, "
+                f"{float(c['delta']):+.1f})" for c in cands) or "-")
+        table_rows.append(row)
+    table_cols = ["NA", "Signal", "Centroid [keV]", "Delta [keV]", "Calib",
+                  "FWHM [keV]", "ROI counts", "Best candidates (score, delta keV)"]
+    table_title = ("Interactive signals   (delta = literature line - centroid; "
+                   "Calib = offset / linear / poly; FWHM and ROI only for the "
+                   "ROI+FWHM display mode; an NA without a selection lists its "
+                   "best candidates with score)")
+    for m in marks:
+        nm = (nuclide_label(str(m["nuclide"])) if m.get("nuclide")
+              else "no selection")
+        if m.get("nuclide") and m.get("line") is not None:
+            xr = tuple(NUCLIDE_XRAY_COMPLEMENTS.get(str(m["nuclide"])) or ())
+            xnm = str(NUCLIDE_XRAY_LINE_NAMES.get(str(m["nuclide"])) or "")
+            if xnm and any(abs(float(m["line"]) - float(x)) <= 1.0 for x in xr):
+                nm = xnm      # the Barium K X-ray reads "Ba-X", not "Cs137"
+        print(f"  {m.get('na')}: {nm}"
+              f" @ raw {float(m.get('x', 0.0)):.1f} keV"
+              + (f", line {float(m['line']):.1f} keV" if m.get("line") is not None else "")
+              + (" [calibration anchor]" if m.get("calibrate") else ""))
+
+    if not HAS_MATPLOTLIB:
+        print("Interactive mode: matplotlib is missing - no pages, only net.csv.",
+              file=sys.stderr)
+        return
+
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d")
+    stem = f"{stamp}_interactive"
+    pdf_path = os.path.join(output_dir, f"{stem}.pdf")
+    width = int(args.plot_width)
+    height = int(args.plot_height)
+    pdf_pages = PdfPages(pdf_path)
+    base_title = "Net spectrum - interactive mode"
+
+    def _page(pe, pn, fa, t_cols, t_rows, t_title, suffix, badge,
+              y_log=False):
+        title = base_title + (suffix or "")
+        save_matplotlib_plot(
+            pdf_path, pe, pn, fa,
+            xlabel="Energy [keV]",
+            ylabel=("Net counts (log)" if y_log else "Net counts"),
+            width=width, height=height,
+            title=title, table_title=t_title, table_cols=t_cols,
+            table_rows=t_rows,
+            badge=badge, pdf_pages=pdf_pages,
+            relamp_bar_frac=0.0, show_relamp=False,
+            y_log=y_log)
+
+    anns_main = annotations
+    _page(corrected, disp_ys, anns_main, table_cols, table_rows, table_title,
+          "", "interactive")
+    for lo_hi in (spec.get("ranges") or []):
+        try:
+            lo, hi = float(lo_hi[0]), float(lo_hi[1])
+        except Exception:
+            continue
+        fr = _filter_series_to_range(corrected, disp_ys, anns_main, lo, hi)
+        if fr is None:
+            print(f"Plot range {lo:g}-{hi:g} keV: no data, skipped.")
+            continue
+        fe, fn, fa = fr
+        _page(fe, fn, fa, [], [], None,
+              f"  [Zoom {lo:g}-{hi:g} keV]", "interactive")
+
+    # V0.23: the section-5 log checkbox also drives the interactive report -
+    # every linear page (main + each zoom) gets its logarithmic twin right
+    # after the linear ones, exactly like the manual/auto mode (--log-plot)
+    if bool(spec.get("log_plot")):
+        _page(corrected, disp_ys, anns_main, [], [], None,
+              "  (log view)", "interactive + log", y_log=True)
+        for lo_hi in (spec.get("ranges") or []):
+            try:
+                lo, hi = float(lo_hi[0]), float(lo_hi[1])
+            except Exception:
+                continue
+            fr = _filter_series_to_range(corrected, disp_ys, anns_main, lo, hi)
+            if fr is None:
+                continue
+            fe, fn, fa = fr
+            _page(fe, fn, fa, [], [], None,
+                  f"  [Zoom {lo:g}-{hi:g} keV]  (log view)",
+                  "interactive + log", y_log=True)
+        print("Log views as extra plot pages (spec log_plot).")
+
+    sel_keys = sorted({str(m["nuclide"]) for m in marks
+                       if m.get("nuclide") and str(m["nuclide"]) in NUCLIDES})
+    if sel_keys:
+        try:
+            n_nuc = append_nuclide_scheme_pages(
+                sel_keys, pdf_pages, output_dir, stem, "pdf", width, height)
+            if n_nuc:
+                print(f"Nuclide scheme page(s) in the PDF: {pdf_path}")
+        except Exception as exc:
+            print(f"Nuclide scheme page failed: {exc}", file=sys.stderr)
+    # V0.23: a chain was evaluated interactively -> its scheme page comes too,
+    # like in the manual mode. The variant follows the window's choice when
+    # the spec carries one, else the chain's own variant list.
+    chain_specs: List[Tuple[str, str]] = []
+    seen_ch: set = set()
+    cv_pref = spec.get("chain_variants") or {}
+    member_table = auto_detect_chain_member_of()
+    for key in sel_keys:
+        for ck, cv in (member_table.get(key) or []):
+            if ck in seen_ch:
+                continue
+            seen_ch.add(ck)
+            variants = chain_variants(ck)
+            pref = str(cv_pref.get(ck) or "")
+            if pref in variants:
+                cv = pref
+            elif cv not in variants:
+                cv = variants[0]
+            chain_specs.append((str(ck), str(cv)))
+    if chain_specs:
+        try:
+            n_chain = append_chain_scheme_pages(
+                chain_specs, pdf_pages, output_dir, stem, "pdf", width, height)
+            if n_chain:
+                print(f"Chain scheme page(s) added ({n_chain}): {pdf_path}")
+        except Exception as exc:
+            print(f"Chain scheme page failed: {exc}", file=sys.stderr)
+    try:
+        save_lines_overview(pdf_path, "pdf", width, height, pdf_pages=pdf_pages)
+        print(f"Overview sheet as PDF page(s) added ({pdf_path})")
+    except Exception as exc:
+        print(f"Overview sheet failed: {exc}", file=sys.stderr)
+    print("\nInteractive report: every mark of the window is in the table on page 1, "
+          "the chains and reference nuclides as always on their overview page, the "
+          "console block below as the last pages.")
+    save_console_report_pages(pdf_pages, console_lines, width, height)
+    pdf_pages.close()
+    print(f"PDF with all plot pages written: {pdf_path}")
+
+
 def main() -> None:
     args = parse_args()
-    if getattr(args, "dark", False):
+    if getattr(args, "matrix", False):
+        apply_matrix_plot_mode()
+    elif getattr(args, "dark", False):
         apply_dark_plot_mode()
     else:
         apply_light_plot_mode()   # GUI laeuft mehrfach im selben Prozess
@@ -14133,6 +14770,18 @@ def main() -> None:
                 print(f"  {nuclide_label(key):12s} {var:8s} {label}")
                 txt = ", ".join(f"{nuc} {e:.1f} ({a:.3f})" for nuc, e, a in lines)
                 print(f"  {'':12s} {'':8s} {txt}")
+        return
+
+    if getattr(args, "interactive", None):
+        # V0.23: the window packs a mouse session into a JSON spec; the report
+        # is built from the user's marks alone - no prompts, no peak search.
+        try:
+            with open(str(args.interactive), "r", encoding="utf-8") as fh:
+                ispec = json.load(fh)
+        except Exception as exc:
+            fail(f"Interactive spec not readable: {exc}")
+            return
+        interactive_report(args, ispec, console_lines)
         return
 
     input_dir = ensure_input_dir(

@@ -1,6 +1,6 @@
 DATA SOURCES AND ATTRIBUTION
 ===========================
-Gamma-Ninja V0.22 - the code of this folder is MIT (see LICENSE). The numbers
+Gamma-Ninja V0.23 - the code of this folder is MIT (see LICENSE). The numbers
 in the data files are reference values and are attributed here.
 
 1) BIPM-5 "Table of Radionuclides" (Monographie BIPM-5, volumes 1-8)

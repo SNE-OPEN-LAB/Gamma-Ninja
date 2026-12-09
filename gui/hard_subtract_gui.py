@@ -35,6 +35,7 @@ console prompts are replaced by the values from this form.
 
 from __future__ import annotations
 
+import bisect
 import builtins
 import importlib.util
 import io
@@ -70,7 +71,7 @@ README_PATH = os.path.join(ROOT, "README.txt")
 # next number: 0.1 -> 0.2 -> 0.3 ... (a bigger change bumps the whole number).
 # The matching note for each number is kept in the development diary
 # (App_Hinweise.txt, German), which stays out of this repository.
-APP_VERSION = "0.22"
+APP_VERSION = "0.23"
 APP_VERSION_LABEL = f"V{APP_VERSION}"
 
 # Quality of the page preview inside the window. The pages are exported clearly
@@ -200,6 +201,18 @@ THEME_DARK = {
     "select": "#28425c", "preview": "#000000", "preview_frame": "#101010",
     "log_bg": "#000000", "log_fg": "#ffffff", "trough": "#101010",
     "ok_text": "#1a4a8a", "warn_text": "#b00020",
+}
+# Matrix mode (V0.23): black background, glowing green - like the old
+# ImpulseQT terminal look. Only the STRUCTURE is recoloured; the functional
+# colours (NA marks, chain ticks, calibration rings, list selection meaning)
+# keep their dark-palette values so every legend stays truthful.
+THEME_MATRIX = {
+    "panel": "#000000", "bg": "#000000", "field": "#001a00",
+    "border": "#00aa44", "fg": "#00ff66", "muted": "#00cc55",
+    "accent": "#66ff99", "button": "#002200", "select": "#005522",
+    "preview": "#000000", "preview_frame": "#000000",
+    "log_bg": "#000000", "log_fg": "#00ff66", "trough": "#001a00",
+    "ok_text": "#66ff99", "warn_text": "#ff5544",
 }
 # Light output mode, but the macOS window itself is drawn in dark appearance
 # (aqua system colours): the lists, the log and the empty areas beside the form
@@ -588,9 +601,11 @@ class GammaGui:
         self.auto_csv_path: Optional[str] = None
         self.smooth_var = tk.StringVar(value=str(DEFAULT_SMOOTH) if DEFAULT_SMOOTH else "none")
         self.open_pdf_var = tk.BooleanVar(value=True)
+        self.auto_fresh_var = tk.BooleanVar(value=False)   # Auto Detect: short-lived
         self.compton_var = tk.BooleanVar(value=True)
         self.compton_mode_var = tk.StringVar(value=COMPTON_MODES[0])
         self.dark_var = tk.BooleanVar(value=True)     # dark output is the default look
+        self.matrix_var = tk.BooleanVar(value=False)  # V0.23 matrix mode (green on black)
         self.chain_scheme_var = tk.BooleanVar(value=True)   # scheme page in the PDF
         self.nuclide_scheme_var = tk.BooleanVar(value=True)  # decay scheme per nuclide
         self.header_var = tk.BooleanVar(value=True)
@@ -862,6 +877,66 @@ class GammaGui:
             wraplength=390,
             foreground="#555555", justify="left")
         self.input_note.pack(anchor="w", padx=6, pady=(0, 6))
+        # V0.23: the clip choice drives ALL analysis modes (engine --clip and
+        # the interactive window / report)
+        self.clip_neg_var = tk.BooleanVar(value=True)
+        self.clip_neg_box = ttk.Checkbutton(
+            sec1, text="Clip negative net counts to 0 (all analysis modes)",
+            variable=self.clip_neg_var, command=self._save_settings)
+        self.clip_neg_box.pack(anchor="w", padx=6, pady=(0, 4))
+
+        # --- Analysis Options (V0.23): the three ways to read a spectrum --
+        # Below section 1, as the decision tree of the PNG sketch: three boxes
+        # under another, each with its start button and a short note. The old
+        # start row below section 6 is gone; the buttons live here now.
+        opts = ttk.LabelFrame(parent, text="Analysis Options")
+        opts.pack(fill="x", **pad)
+
+        box_a = ttk.Frame(opts)
+        box_a.pack(fill="x", padx=6, pady=(4, 0))
+        self.auto_button = ttk.Button(box_a, text="Auto Detect",
+                                      command=self._start_auto_run)
+        self.auto_button.pack(side="left")
+        ttk.Checkbutton(
+            box_a,
+            text="also short-lived nuclides (fresh samples, half-life under 1 year)",
+            variable=self.auto_fresh_var, command=self._save_settings).pack(
+            side="left", padx=(8, 0))
+        ttk.Label(
+            opts,
+            text=("Auto Detect: every local maximum of the net spectrum becomes NA1, "
+                  "NA2, ... and is cross-checked against the decay chains, then the "
+                  "single nuclides; it selects and applies nothing. "
+                  "May need inputs in sections 4 & 5."),
+            wraplength=390, foreground="#555555", justify="left").pack(
+            anchor="w", padx=12, pady=(2, 6))
+
+        box_b = ttk.Frame(opts)
+        box_b.pack(fill="x", padx=6, pady=(0, 0))
+        self.start_button = ttk.Button(box_b, text="Manual Overlay",
+                                       command=self._start_run)
+        self.start_button.pack(side="left")
+        ttk.Label(
+            opts,
+            text=("Manual Overlay: you pick decay chain and nuclides with their roles "
+                  "(ROI / calibrate / overlay) and the engine evaluates them. "
+                  "May need inputs in sections 2, 3, 4, 5 and 6."),
+            wraplength=390, foreground="#555555", justify="left").pack(
+            anchor="w", padx=12, pady=(2, 6))
+
+        box_c = ttk.Frame(opts)
+        box_c.pack(fill="x", padx=6, pady=(0, 0))
+        self.interactive_button = ttk.Button(
+            box_c, text="Interactive Mode", command=self._start_interactive)
+        self.interactive_button.pack(side="left")
+        ttk.Label(
+            opts,
+            text=("Interactive Mode: the net spectrum in a window with pan and zoom - "
+                  "hover shows the likely nuclides with a score, a left click marks the "
+                  "signal (NA1, NA2, ...), you assign a candidate or type one in, and "
+                  "calibrate on the signal. Sections 4 & 5 only shape the PDF report."),
+            wraplength=390, foreground="#555555", justify="left").pack(
+            anchor="w", padx=12, pady=(2, 6))
 
         # --- 2 Decay chain --------------------------------------------
         sec2 = ttk.LabelFrame(parent, text="2 · Decay chain (overlay + calibration)")
@@ -1048,7 +1123,9 @@ class GammaGui:
         self.log_plot_note.pack(anchor="w", padx=6, pady=(2, 6))
 
         # --- 6 Optional analysis and output ---------------------------
-        sec6 = ttk.LabelFrame(parent, text="6 · Compton pattern and dark output")
+        # V0.23: section 6 is the Compton pattern alone; "Dark output" and
+        # "Open PDF afterwards" moved to the top-right output row.
+        sec6 = ttk.LabelFrame(parent, text="6 · Compton pattern analysis")
         sec6.pack(fill="x", **pad)
         comp_row = ttk.Frame(sec6)
         comp_row.pack(fill="x", padx=8, pady=(4, 2))
@@ -1068,57 +1145,34 @@ class GammaGui:
             wraplength=390,
             foreground="#555555", justify="left")
         self.compton_note.pack(anchor="w", padx=6, pady=(0, 4))
-        dark_row = ttk.Frame(sec6)
-        dark_row.pack(fill="x", padx=8, pady=(0, 4))
-        self.dark_box = ttk.Checkbutton(dark_row, text="Dark output (window, plots and PDF)",
-                                        variable=self.dark_var, command=self._apply_theme)
-        self.dark_box.pack(side="left")
 
-        # --- Start --------------------------------------------------------
-        start_row = ttk.Frame(parent)
-        start_row.pack(fill="x", padx=6, pady=(8, 4))
-        self.start_button = ttk.Button(start_row, text="Run analysis", command=self._start_run)
-        self.start_button.pack(side="left")
-        # Auto Detect: no selection, no fit - the program lists every peak it
-        # can see, cross-checks it against the decay chains and then against the
-        # single nuclides, and writes its tables into the PDF and auto_detect.csv.
-        self.auto_button = ttk.Button(start_row, text="Auto Detect", command=self._start_auto_run)
-        self.auto_button.pack(side="left", padx=(10, 0))
-        ttk.Checkbutton(start_row, text="Open PDF afterwards", variable=self.open_pdf_var).pack(
-            side="left", padx=(10, 0))
+        # --- Start (V0.23: the start buttons live in the Analysis Options box
+        # under section 1; only the output note stays here) ----------------
         self.output_note = ttk.Label(
             parent,
             text="Output: OUTPUT/<date>_<nuclides>_<chain>.pdf, net.csv, roi.csv "
-                 "(Auto Detect: plus auto_detect.csv and its table pages)",
+                 "(Auto Detect: plus auto_detect.csv and its table pages; "
+                 "Interactive Mode: the date_interactive PDF of your marked signals)",
             foreground="#666666")
         self.output_note.pack(anchor="w", padx=8, pady=(0, 8))
 
-        # Auto Detect V0.14: the window shows no candidates. Everything Auto
-        # Detect found is in the PDF (its four table pages) and in
-        # OUTPUT/auto_detect.csv - the reader picks from the tables, the window
-        # neither ranks nor preselects anything.
-        self.auto_fresh_var = tk.BooleanVar(value=False)
-        self.auto_note_row = ttk.Frame(parent)
-        self.auto_note_row.pack(fill="x", padx=6, pady=(0, 2))
-        ttk.Checkbutton(
-            self.auto_note_row,
-            text="Auto Detect: also short-lived nuclides (fresh samples, half-life under 1 year)",
-            variable=self.auto_fresh_var, command=self._save_settings).pack(side="left")
-        self.auto_hint = ttk.Label(
-            parent,
-            text="Auto Detect selects and applies nothing: every local maximum of the net "
-                 "spectrum becomes NA1, NA2, NA3 ... and is cross-checked first against the "
-                 "decay chains, then against the single nuclides; signals of one nuclide's "
-                 "pattern are judged together (a companion confirms it, a strong line of the "
-                 "pattern without a signal lowers the score). Results: the PDF pages "
-                 "'Auto Detect 1..4', 3b for the patterns (solid signals in bold, the most "
-                 "probable hits framed in colour) and OUTPUT/auto_detect.csv - the PDF is "
-                 "where you pick your nuclide.",
-            foreground="#666666", justify="left", wraplength=430)
-        self.auto_hint.pack(anchor="w", padx=8, pady=(0, 8))
-
     def _build_right(self, parent: ttk.Frame) -> None:
         pal = self._palette()
+        # V0.23: the two output switches moved here to the top right, above the
+        # preview buttons: "Dark output" (app-wide, was in section 6) and
+        # "Open PDF afterwards" (was on the old start row).
+        out_row = ttk.Frame(parent)
+        out_row.pack(fill="x", pady=(2, 0))
+        self.matrix_box = ttk.Checkbutton(
+            out_row, text="Matrix mode (green on black)",
+            variable=self.matrix_var, command=self._on_matrix_toggle)
+        self.matrix_box.pack(side="right", padx=(0, 6))
+        self.dark_box = ttk.Checkbutton(
+            out_row, text="Dark output (window, plots and PDF)",
+            variable=self.dark_var, command=self._apply_theme)
+        self.dark_box.pack(side="right", padx=(0, 6))
+        ttk.Checkbutton(out_row, text="Open PDF afterwards",
+                        variable=self.open_pdf_var).pack(side="right", padx=(0, 6))
         nav = ttk.Frame(parent)
         nav.pack(fill="x", pady=(4, 2))
         ttk.Button(nav, text="◀", width=4, command=lambda: self._step_page(-1)).pack(side="left")
@@ -2114,13 +2168,104 @@ class GammaGui:
                          "--compton-backscatter-min-snr", "2.0"]
         else:
             argv.append("--no-compton-pattern")
-        if self.dark_var.get():
+        argv += ["--clip", "negative" if self.clip_neg_var.get() else "none"]
+        if self.matrix_var.get():
+            argv.append("--matrix")
+        elif self.dark_var.get():
             argv.append("--dark")
         return argv
 
     def _start_auto_run(self) -> None:
         """Auto Detect: skip every manual entry and let the engine report peaks."""
         self._start_run(auto_mode=True)
+
+    # --- V0.23 Interactive Mode -------------------------------------------
+
+    def _start_interactive(self) -> None:
+        """Open the mouse window on the net spectrum (worker prepares the data)."""
+        if self.worker is not None and self.worker.is_alive():
+            messagebox.showinfo("Already running",
+                                "Please wait until the current run has finished.")
+            return
+        sample, background, _source = self._input_pair()
+        if not sample or not background:
+            messagebox.showerror(
+                "Missing files",
+                "INPUT needs the sample spectrum and the background spectrum.\n"
+                "Any two .csv files work - the one with more total counts is the "
+                "sample.\n\n"
+                f"Folder: {INPUT_DIR}")
+            self.open_input_dir()
+            return
+        self.status_var.set("Interactive mode: preparing the net spectrum ...")
+        self.interactive_button.configure(state="disabled")
+        self._prepare_worker = threading.Thread(
+            target=self._prepare_interactive, args=(sample, background), daemon=True)
+        self._prepare_worker.start()
+
+    def _prepare_interactive(self, sample: str, background: str) -> None:
+        """Worker thread: net spectrum, census smoothing, peak inventory,
+        resolution model and the chain fingerprints of the inventory - the
+        hover window answers everything from these numbers."""
+        engine = self.engine
+        try:
+            s_rows = engine.load_two_columns(sample, 0)
+            b_rows = engine.load_two_columns(background, 0)
+            n = min(len(s_rows), len(b_rows))
+            energies = [float(s_rows[i][0]) for i in range(n)]
+            # the clip checkbox (section 1) drives this window too
+            clip = bool(self.clip_neg_var.get())
+            nets = [(max(0.0, float(s_rows[i][1]) - float(b_rows[i][1]))
+                     if clip else float(s_rows[i][1]) - float(b_rows[i][1]))
+                    for i in range(n)]
+            energies, nets = engine._sorted_series(energies, nets)
+            if not energies:
+                raise ValueError("the spectra hold no data")
+            disp = engine.smooth_counts(nets, engine.INTERACTIVE_SMOOTH_WINDOW)
+            # The inventory smooths on its own (auto_detect_smoothing) - once,
+            # exactly like the auto path. Pre-smoothing smoothed twice and ate
+            # the weak U238 lines.
+            peaks, _sigma = engine.auto_detect_peak_inventory(
+                energies, nets, smooth_window=engine.INTERACTIVE_SMOOTH_WINDOW)
+            model = engine.ResolutionModel(
+                engine.DEFAULT_FWHM_AT_REF, engine.DEFAULT_E_REF,
+                engine.DEFAULT_FWHM_EXPONENT)
+            hints = engine.interactive_chain_hints(
+                peaks, model, energies[0], energies[-1])
+            self._queue_put(("interactive", {
+                "sample": sample, "background": background,
+                "energies": energies, "nets": nets, "disp": disp,
+                "peaks": peaks, "model": model, "hints": hints,
+            }))
+        except Exception:
+            self._queue_put(("log", traceback.format_exc()))
+            self._queue_put(("interactive_fail", None))
+
+    def _open_interactive_window(self, data: Dict[str, object]) -> None:
+        self.interactive_button.configure(state="normal")
+        self.status_var.set("Interactive mode open - mark signals with the mouse.")
+        self.interactive_window = InteractiveModeWindow(self, data)
+
+    def _start_interactive_pdf(self, spec_path: str) -> None:
+        """Run the engine on the interactive spec - the same worker/preview
+        machinery as the other modes; the PDF opens like any other when written."""
+        argv = ["--interactive", spec_path]
+        if self.matrix_var.get():
+            argv.append("--matrix")
+        elif self.dark_var.get():
+            argv.append("--dark")
+        self._clear_pages()
+        self.pdf_path = None
+        self.net_csv_path = None
+        self.roi_csv_path = None
+        self.start_button.configure(state="disabled")
+        self.auto_button.configure(state="disabled")
+        self.status_var.set("Interactive report writing ...")
+        self.run_started = time.time()
+        self._append_log("Run: " + " ".join(argv))
+        self.worker = threading.Thread(target=self._run_engine, args=(argv,),
+                                       daemon=True)
+        self.worker.start()
 
     def _start_run(self, auto_mode: bool = False) -> None:
         if self.worker is not None and self.worker.is_alive():
@@ -2249,6 +2394,12 @@ class GammaGui:
                     path, title = payload  # type: ignore[misc]
                     self.pages.append((str(path), str(title)))
                     self._refresh_page_box()
+                elif kind == "interactive":
+                    self._open_interactive_window(dict(payload))  # type: ignore
+                elif kind == "interactive_fail":
+                    self.interactive_button.configure(state="normal")
+                    self.status_var.set(
+                        "Interactive mode: preparation failed - see the log.")
                 elif kind == "done":
                     self._finish_run(int(payload))  # type: ignore[arg-type]
         finally:
@@ -2597,6 +2748,7 @@ class GammaGui:
     def _finish_run(self, code: int) -> None:
         self.start_button.configure(state="normal")
         self.auto_button.configure(state="normal")
+        self.interactive_button.configure(state="normal")
         elapsed = time.time() - self.run_started
         if code == 0:
             pages = len(self.pages)
@@ -2779,6 +2931,8 @@ class GammaGui:
             "compton": bool(self.compton_var.get()),
             "compton_mode": str(self.compton_mode_var.get()),
             "dark": bool(self.dark_var.get()),
+            "matrix": bool(self.matrix_var.get()),
+            "clip_neg": bool(self.clip_neg_var.get()),
             "chain_scheme": bool(self.chain_scheme_var.get()),
             "nuclide_scheme": bool(self.nuclide_scheme_var.get()),
             "header": bool(self.header_var.get()),
@@ -2847,6 +3001,8 @@ class GammaGui:
         mode = str(data.get("compton_mode") or COMPTON_MODES[0]).strip().lower()
         self.compton_mode_var.set(mode if mode in COMPTON_MODES else COMPTON_MODES[0])
         self.dark_var.set(bool(data.get("dark", False)))
+        self.matrix_var.set(bool(data.get("matrix", False)))
+        self.clip_neg_var.set(bool(data.get("clip_neg", True)))
         self.chain_scheme_var.set(bool(data.get("chain_scheme", True)))
         self.nuclide_scheme_var.set(bool(data.get("nuclide_scheme", True)))
         self.header_var.set(bool(data.get("header", True)))
@@ -2865,8 +3021,23 @@ class GammaGui:
 
     # --- Look (light / dark) ------------------------------------------------
 
+    def _on_matrix_toggle(self) -> None:
+        """Matrix mode re-colours the whole window, the interactive window
+        and the preview; it is saved like the other looks."""
+        self._apply_theme()
+        win = getattr(self, "interactive_window", None)
+        if win is not None:
+            try:
+                win.redraw()
+            except tk.TclError:
+                pass
+        self._save_settings()
+
     def _palette(self) -> Dict[str, str]:
-        """Colours for the current look: dark output, or light output on a light or dark window."""
+        """Colours for the current look: matrix (green on black), dark output,
+        or light output on a light or dark window."""
+        if self.matrix_var.get():
+            return dict(THEME_MATRIX)
         if self.dark_var.get():
             return dict(THEME_DARK)
         pal = dict(THEME_LIGHT)
@@ -2887,8 +3058,9 @@ class GammaGui:
         return DARK_BUTTON_COLORS.get(name) or DARK_BUTTON_COLORS["native"]
 
     def _apply_theme(self) -> None:
-        """Mirrors the whole window: light (default) or dark output mode."""
-        dark = bool(self.dark_var.get())
+        """Mirrors the whole window: light (default), dark output mode, or
+        matrix mode (the dark restyle with the green-on-black palette)."""
+        dark = bool(self.dark_var.get()) or bool(self.matrix_var.get())
         pal = self._palette()
         style = self.style
         try:
@@ -3001,6 +3173,1081 @@ class GammaGui:
 
     def run(self) -> None:
         self.root.mainloop()
+
+
+class InteractiveModeWindow:
+    """V0.23 - the net spectrum with the mouse.
+
+    Hover: an info box travels with the cursor and shows the likely nuclides
+    with their score (the Auto Detect match window and line strength as a light
+    single-peak score); when the hovered signal belongs to a decay chain, the
+    other signals of the series are marked temporarily and the box says
+    "NA1, NA2, NA3 match to Th232 chain: score 80".
+    Left click: the signal is marked ("NA1", "NA2", ...) and the selection box
+    opens - pick a proposed nuclide, type one in as an override (its line list
+    appears), then optionally "calibrate" (crowbar method: 1 anchor = offset,
+    2 = linear, 3+ = polynomial). "keep NA / no selection" leaves the mark
+    unassigned. Existing marks can be clicked again: assign, delete, or
+    calibrate. Right-drag pans, the wheel zooms.
+    "To PDF report" packs the session into OUTPUT/interactive_spec.json, ends
+    the mode and lets the engine write the report PDF (it opens when written).
+    """
+
+    def __init__(self, gui, data: Dict[str, object]) -> None:
+        self.gui = gui
+        self.engine = gui.engine
+        self.sample = str(data["sample"])
+        self.background = str(data["background"])
+        self.energies: List[float] = list(data["energies"])   # type: ignore
+        self.nets: List[float] = list(data["nets"])           # type: ignore
+        self.disp: List[float] = list(data["disp"])           # type: ignore
+        self.peaks: List[Dict[str, float]] = list(data["peaks"])  # type: ignore
+        self.model = data["model"]
+        self.hints = data["hints"]
+        self.marks: List[Dict[str, object]] = []
+        self.fit: Optional[Dict[str, object]] = None
+        self.corrected: List[float] = list(self.energies)
+        self.peak_corr: List[float] = []
+        self.na_pos: Dict[str, float] = {}
+        self.temp_chain: List[Tuple[float, str]] = []
+        self.manual_y = False
+        self.log_y = False          # V0.23: symlog y-axis checkbox
+        self.y0 = 0.0
+        self.y1 = 1.0
+        self.x0 = self.energies[0] if self.energies else 0.0
+        self.x1 = self.energies[-1] if self.energies else 1.0
+        self.ibox: Optional[tk.Frame] = None      # V0.23.3: embedded panel
+        self.box: Optional[tk.Frame] = None       # (place over the plot)
+        self._pan = None
+        self._cross: List[int] = []
+        self._mark_items: Dict[int, Dict[str, object]] = {}
+
+        self.top = tk.Toplevel(gui.root)
+        self.top.title(f"Gamma-Ninja - Interactive Mode (V{APP_VERSION})")
+        self.top.geometry("1180x660")
+        self.top.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        bar = ttk.Frame(self.top)
+        bar.pack(fill="x", padx=6, pady=(6, 2))
+        ttk.Button(bar, text="Reset view", width=10,
+                   command=self._reset_view).pack(side="left")
+        ttk.Button(bar, text="Reset calibration", width=16,
+                   command=self._reset_calibration).pack(side="left", padx=(8, 0))
+        self.log_y_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bar, text="Log y-axis", variable=self.log_y_var,
+                        command=self._toggle_log_y).pack(side="left", padx=(8, 0))
+        self.fs_var = tk.BooleanVar(value=True)   # V0.23: starts full screen
+        ttk.Checkbutton(bar, text="Full screen", variable=self.fs_var,
+                        command=self._apply_fullscreen).pack(side="left", padx=(8, 0))
+        ttk.Button(bar, text="To PDF report",
+                   command=self._to_pdf).pack(side="left", padx=(8, 0))
+        ttk.Label(
+            bar,
+            text="left click: mark / edit · right-drag: pan · wheel: zoom · "
+                 "hover: candidates · green ring = calibration anchor",
+            foreground="#777777").pack(side="left", padx=(12, 0))
+
+        self.canvas = tk.Canvas(self.top, highlightthickness=0, cursor="crosshair")
+        self.canvas.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self.canvas.bind("<Configure>", self._on_configure)
+        self.canvas.bind("<Motion>", self._on_motion)
+        self.canvas.bind("<Leave>", self._on_leave)
+        self.canvas.bind("<Button-1>", self._on_click)
+        self._apply_fullscreen()   # V0.23: start maximised/full screen
+        for btn in ("<ButtonPress-2>", "<ButtonPress-3>"):
+            self.canvas.bind(btn, self._pan_press)
+        for btn in ("<B2-Motion>", "<B3-Motion>"):
+            self.canvas.bind(btn, self._pan_move)
+        for btn in ("<ButtonRelease-2>", "<ButtonRelease-3>"):
+            self.canvas.bind(btn, self._pan_release)
+        self.canvas.bind("<MouseWheel>", self._on_wheel)
+        self.canvas.bind("<Button-4>", lambda e: self._on_wheel(e, up=True))
+        self.canvas.bind("<Button-5>", lambda e: self._on_wheel(e, up=False))
+
+        self._recalc()
+        self._draw_infobox()
+
+    # --- colours ----------------------------------------------------------
+
+    def _colors(self) -> Dict[str, str]:
+        if bool(self.gui.matrix_var.get()):
+            # matrix mode: structure in black/green, the functional colours
+            # (NA, chain, calibration ring) keep the dark palette - the
+            # legend stays meaningful
+            return {"bg": "#000000", "fg": "#00ff66", "grid": "#005522",
+                    "line": "#00ff66", "dim": "#00aa44", "na": "#f59e0b",
+                    "cal": "#22c55e", "chain": "#38bdf8", "box": "#000000"}
+        if bool(self.gui.dark_var.get()):
+            return {"bg": "#101010", "fg": "#e8e8e8", "grid": "#3a3a3a",
+                    "line": "#7dd3fc", "dim": "#6b7280", "na": "#f59e0b",
+                    "cal": "#22c55e", "chain": "#38bdf8", "box": "#1d1d1d"}
+        return {"bg": "#ffffff", "fg": "#111111", "grid": "#cccccc",
+                "line": "#0369a1", "dim": "#9ca3af", "na": "#b45309",
+                "cal": "#15803d", "chain": "#0284c7", "box": "#f4f4f4"}
+
+    # --- axis / view ------------------------------------------------------
+
+    def _reset_view(self) -> None:
+        self.x0 = self.energies[0] if self.energies else 0.0
+        self.x1 = self.energies[-1] if self.energies else 1.0
+        self.manual_y = False
+        self.redraw()
+
+    def _reset_calibration(self) -> None:
+        """V0.23: drop the axis fit and all calibration anchors (the green
+        rings); the marks themselves stay, the axis is the raw one again."""
+        if self.fit and not messagebox.askyesno(
+                "Reset calibration?",
+                "Drop the current axis fit and all calibration anchors?\n"
+                "The marks stay; the axis is the raw one again."):
+            return
+        for m in self.marks:
+            m["calibrate"] = False
+        self.fit = None
+        self._recalc()
+
+    def _refit_from_anchors(self) -> None:
+        """Axis fit from all calibration anchors currently in the marks."""
+        anchors = [(float(x["x_raw"]), float(x["line"]))
+                   for x in self.marks
+                   if x.get("calibrate") and x.get("line") is not None]
+        self.fit = self.engine.interactive_fit_calibration(anchors)
+        self._recalc()
+
+    def _chain_auto_assign(self, m: Dict[str, object],
+                           with_calib: bool = True) -> int:
+        """V0.23 chain auto-mode: the picked nuclide is a chain member - ask
+        whether the dominant signals of its chain (rel. strength >= 0.2) shall
+        be assigned to the inventory peaks that carry them and the axis be
+        calibrated over all of them (with_calib) - or only annotated, no
+        calibration (with_calib=False, the "chain auto, no calib" button).
+        Signals without a peak are skipped; already-marked positions are not
+        doubled. Returns the number of marks added (0 = declined or no chain).
+        """
+        key = str(m.get("nuclide") or "")
+        members = self.engine.auto_detect_chain_member_of().get(key) or []
+        if not members:
+            return 0
+        ck, cv = members[0]
+        variants = self.engine.chain_variants(ck)
+        choice = self.gui.chain_variant_choice.get(ck, "")
+        if choice in variants:
+            cv = choice
+        elif cv not in variants:
+            cv = variants[0]
+        chain_lbl = self.engine.CHAIN_DISPLAY_NAMES_EN.get(ck, ck)
+        dominant = [(n, e, a) for (n, e, a)
+                    in self.engine.chain_lines(ck, cv)
+                    if float(a) >= 0.2]
+        if not dominant:
+            return 0
+        if not messagebox.askyesno(
+                "Chain auto-assign?",
+                f"Assign the dominant signals of the {chain_lbl} chain\n"
+                f"({len(dominant)} lines with rel. strength >= 0.2) to the\n"
+                f"peaks that carry them"
+                + (", and calibrate over all of them?" if with_calib
+                   else " as annotations - no calibration?")
+                + "\nSignals without a peak in the spectrum are skipped."):
+            return 0
+        added = 0
+        m["calibrate"] = with_calib
+        for _n, e, _a in dominant:
+            nk = self.engine.normalize_nuclide(str(_n))
+            if not nk:
+                continue
+            w = self.engine.interactive_window_keV(float(e), self.model)
+            e_raw = self.engine.interactive_invert_fit(
+                self.fit, float(e), self.energies[0], self.energies[-1])
+            best_i = None
+            best_d = w
+            for i, p in enumerate(self.peaks):
+                d = abs(float(p.get("x_centroid") or 0.0) - e_raw)
+                if d <= best_d:
+                    best_d = d
+                    best_i = i
+            if best_i is None:
+                continue      # no signal for this line - skipped
+            px = float(self.peaks[best_i].get("x_centroid") or 0.0)
+            if any(abs(float(x["x_raw"]) - px) <= w for x in self.marks):
+                continue      # already marked (this mark included)
+            self.marks.append({
+                "na": self._next_na(), "x_raw": px, "nuclide": nk,
+                "line": float(e), "calibrate": with_calib,
+                "centroid": px, "fwhm": 0.0, "roi": 0.0})
+            added += 1
+        self._refit_from_anchors()
+        return added
+
+    def _ysym(self, v: float) -> float:
+        """symlog-style y transform for the log view: linear near zero,
+        logarithmic above (matplotlib's symlog with linthresh = 1 count)."""
+        import math
+        lt = 1.0
+        if v >= lt:
+            return math.log10(v) + 1.0
+        if v <= -lt:
+            return -(math.log10(-v) + 1.0)
+        return v / lt
+
+    def _toggle_log_y(self) -> None:
+        self.log_y = bool(self.log_y_var.get())
+        self.manual_y = False     # bounds recomputed in the new space
+        self.redraw()
+
+    def _apply_fullscreen(self) -> None:
+        """V0.23: the plot needs space - the window starts full screen and the
+        checkbox toggles it (Win11: -fullscreen; fallback: zoomed)."""
+        on = bool(getattr(self, "fs_var", tk.BooleanVar(value=False)).get())
+        try:
+            self.top.attributes("-fullscreen", on)
+        except tk.TclError:
+            try:
+                self.top.state("zoomed" if on else "normal")
+            except tk.TclError:
+                pass
+        if not on:
+            # leaving full screen must not collapse the window to a sliver:
+            # a comfortable 2/3-of-screen size, centred
+            try:
+                sw = self.top.winfo_screenwidth()
+                sh = self.top.winfo_screenheight()
+                w = max(640, int(sw * 2 / 3))
+                h = max(480, int(sh * 2 / 3))
+                self.top.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
+            except tk.TclError:
+                self.top.geometry("1180x660")
+        if getattr(self, "canvas", None) is not None:
+            self.redraw()
+
+    def _y_bounds(self) -> Tuple[float, float]:
+        if self.manual_y:
+            return self.y0, self.y1
+        lo, hi = self.x0, self.x1
+        top = 1.0
+        for e, v in zip(self.corrected, self.disp):
+            if lo <= e <= hi and v > top:
+                top = v
+        if self.log_y:
+            return 0.0, max(1.0, self._ysym(top)) * 1.02
+        return 0.0, top * 1.08
+
+    def _fmt_y(self, v: float) -> str:
+        if abs(v) >= 1000.0:
+            return f"{v / 1000.0:.1f}k"
+        return f"{v:.0f}"
+
+    def _recalc(self) -> None:
+        """Axis correction, corrected peak positions and the numbers of every
+        mark - called after every calibration change."""
+        eng = self.engine
+        self.corrected = [eng.interactive_apply_fit(self.fit, e)
+                          for e in self.energies]
+        self.peak_corr = [eng.interactive_apply_fit(
+            self.fit, float(p.get("x_centroid") or p.get("x") or 0.0))
+            for p in self.peaks]
+        self.na_pos = {}
+        for i, p in enumerate(self.peaks):
+            nid = str(p.get("na_id") or f"NA{i + 1}")
+            self.na_pos[nid] = self.peak_corr[i]
+        for m in self.marks:
+            cx = eng.interactive_apply_fit(self.fit, float(m["x_raw"]))
+            radius = max(8.0, 1.5 * (self.model.fwhm(cx) or 8.0))
+            st = eng.interactive_peak_stats(self.corrected, self.nets, cx, radius)
+            # V0.23.1: no snap - the mark stays exactly where the user clicked;
+            # the stats only fill FWHM and ROI counts around that position.
+            m["centroid"] = cx
+            if st is not None:
+                m["fwhm"], m["roi"] = float(st[1]), float(st[2])
+            else:
+                m["fwhm"], m["roi"] = 0.0, 0.0
+        self.redraw()
+
+    def _next_na(self) -> str:
+        n = 0
+        for m in self.marks:
+            try:
+                n = max(n, int(str(m["na"]).replace("NA", "")))
+            except ValueError:
+                pass
+        return f"NA{n + 1}"
+
+    # --- drawing ----------------------------------------------------------
+
+    def _on_configure(self, _e=None) -> None:
+        self.redraw()
+
+    def redraw(self) -> None:
+        c = self.canvas
+        pal = self._colors()
+        c.configure(bg=pal["bg"])
+        c.delete("all")
+        W = max(320, int(self.canvas.winfo_width()))
+        H = max(240, int(self.canvas.winfo_height()))
+        ml, mr, mt, mb = 64, 16, 26, 44
+        x0, x1 = self.x0, self.x1
+        y0, y1 = self._y_bounds()
+        sx = max(1e-9, x1 - x0)
+        sy = max(1e-9, y1 - y0)
+
+        def X(e: float) -> float:
+            return ml + (e - x0) / sx * (W - ml - mr)
+
+        def Y(v: float) -> float:
+            tv = self._ysym(v) if self.log_y else v
+            return H - mb - (tv - y0) / sy * (H - mt - mb)
+
+        self._X, self._Y = X, Y
+        c.create_rectangle(ml, mt, W - mr, H - mb, outline=pal["grid"])
+        for k in range(7):
+            e = x0 + sx * k / 6.0
+            px = X(e)
+            c.create_line(px, H - mb, px, H - mb + 4, fill=pal["fg"])
+            c.create_text(px, H - mb + 14, text=f"{e:.0f}", fill=pal["fg"],
+                          font=("Helvetica", 8))
+        if self.log_y:
+            # decade ticks (1, 10, 100, ...) inside the transformed bounds
+            for k in range(8):
+                v = 10.0 ** k
+                if y0 <= self._ysym(v) <= y1:
+                    c.create_text(ml - 6, Y(v), text=self._fmt_y(v),
+                                  fill=pal["fg"], font=("Helvetica", 8),
+                                  anchor="e")
+        else:
+            for k in range(5):
+                v = y0 + sy * k / 4.0
+                c.create_text(ml - 6, Y(v), text=self._fmt_y(v), fill=pal["fg"],
+                              font=("Helvetica", 8), anchor="e")
+        c.create_text(W // 2, H - 10, text="Energy [keV]", fill=pal["fg"],
+                      font=("Helvetica", 9))
+
+        # the net spectrum (census-smoothed), decimated to the view
+        n = len(self.corrected)
+        stride = max(1, n // 1500)
+        pts: List[float] = []
+        for i in range(0, n, stride):
+            e = self.corrected[i]
+            if e < x0 or e > x1:
+                continue
+            pts.extend((X(e), Y(max(0.0, self.disp[i]))))
+        if len(pts) >= 4:
+            c.create_line(*pts, fill=pal["line"])
+
+        # chain matches of the hovered signal (temporary marks)
+        for px_e, nid in self.temp_chain:
+            if not (x0 <= px_e <= x1):
+                continue
+            px = X(px_e)
+            c.create_line(px, mt + 6, px, H - mb - 6, fill=pal["chain"])
+            c.create_text(px, mt - 8, text=nid, fill=pal["chain"],
+                          font=("Helvetica", 8))
+
+        # the user's marks - the dot sits ON the spectrum line at the marked
+        # position (interpolated), never clamped to the box edge. Every dot /
+        # ring / label item is registered in _mark_items so a click on the
+        # DRAWN mark edits it, whatever the geometry says
+        self._mark_items = {}
+        for m in self.marks:
+            cx = float(m["centroid"])
+            if not (x0 <= cx <= x1):
+                continue
+            y_at = self._value_at(cx)
+            if not (y0 <= y_at <= y1):
+                continue          # outside the current view: not drawn
+            px = X(cx)
+            py = Y(y_at)
+            it_dot = c.create_oval(px - 4, py - 4, px + 4, py + 4,
+                                   outline=pal["na"], fill=pal["na"])
+            self._mark_items[it_dot] = m
+            if m.get("calibrate"):
+                it_ring = c.create_oval(px - 8, py - 8, px + 8, py + 8,
+                                        outline=pal["cal"], width=2)
+                self._mark_items[it_ring] = m
+            lbl = (self.engine.nuclide_label(str(m["nuclide"]))
+                   if m.get("nuclide") else str(m["na"]))
+            it_txt = c.create_text(px, max(mt + 8, py - 16), text=f"{lbl}",
+                                   fill=pal["na"], font=("Helvetica", 9, "bold"))
+            self._mark_items[it_txt] = m
+
+        # legend
+        c.create_text(ml + 8, mt + 10, text="NA mark", anchor="w",
+                      fill=pal["na"], font=("Helvetica", 8))
+        c.create_text(ml + 70, mt + 10, text="green ring = calibration anchor",
+                      anchor="w", fill=pal["cal"], font=("Helvetica", 8))
+        c.create_text(ml + 240, mt + 10, text="blue tick = chain match (hover)",
+                      anchor="w", fill=pal["chain"], font=("Helvetica", 8))
+        if self.fit:
+            c.create_text(W - mr - 8, mt + 10, text=str(self.fit.get("model")),
+                          anchor="e", fill=pal["fg"], font=("Helvetica", 8))
+        self._draw_cross()
+        # flush the canvas right away - on some Windows/Tk setups the new
+        # items would otherwise only appear on the next event (mouse motion)
+        try:
+            c.update_idletasks()
+        except tk.TclError:
+            pass
+
+    def _draw_cross(self) -> None:
+        c = self.canvas
+        for it in self._cross:
+            c.delete(it)
+        self._cross = []
+        pal = self._colors()
+        W = max(320, int(self.canvas.winfo_width()))
+        H = max(240, int(self.canvas.winfo_height()))
+        if self._hover_px is None:
+            return
+        px = self._hover_px
+        self._cross.append(c.create_line(px, 26, px, H - 44, fill=pal["dim"]))
+        self._cross.append(c.create_text(px, 18, text=f"{self._hover_e:.1f} keV",
+                                         fill=pal["fg"], font=("Helvetica", 8)))
+
+    _hover_px: Optional[float] = None
+    _hover_e: Optional[float] = None
+
+    # --- mouse: hover ------------------------------------------------------
+
+    def _on_motion(self, ev) -> None:
+        self._hover_px = float(ev.x)
+        e = self._px_to_x(ev.x)
+        self._hover_e = e
+        self._draw_cross()
+        if self._over_mark(ev.x, ev.y):
+            # the hover box hangs above the cursor - exactly where a mark's
+            # label sits; it would swallow the click, so step aside while
+            # the pointer is on a mark
+            self._hide_infobox()
+        else:
+            self._update_infobox(e, ev.x_root, ev.y_root)
+        self._update_temp_chain(e)
+
+    def _over_mark(self, px: float, py: float) -> bool:
+        """True when the pointer sits on a mark's dot, ring or label - the
+        same zone _on_click edits in."""
+        if self._X is None or self._Y is None:
+            return False
+        for m in self.marks:
+            mx = self._X(float(m["centroid"]))
+            my = self._Y(self._value_at(float(m["centroid"])))
+            if abs(mx - px) <= 40 and (abs(my - py) <= 10
+                                       or abs(max(34.0, my - 16.0)
+                                              - py) <= 10):
+                return True
+        return False
+
+    def _on_leave(self, _e) -> None:
+        self._hover_px = None
+        self._hide_infobox()
+        if self.temp_chain:
+            self.temp_chain = []
+            self.redraw()
+
+    def _value_at(self, x: float) -> float:
+        """Smoothed spectrum value at energy x, linearly interpolated - the
+        height the NA dot is drawn at (V0.23.1: on the line, not at the local
+        maximum of a wide neighbourhood)."""
+        xs, ys = self.corrected, self.disp
+        n = len(xs)
+        if n == 0:
+            return 0.0
+        if x <= xs[0]:
+            return float(ys[0])
+        if x >= xs[-1]:
+            return float(ys[-1])
+        i = bisect.bisect_left(xs, x)
+        if i == 0:
+            return float(ys[0])
+        x0, x1 = xs[i - 1], xs[i]
+        if x1 == x0:
+            return float(ys[i - 1])
+        t = (x - x0) / (x1 - x0)
+        return float(ys[i - 1]) * (1.0 - t) + float(ys[i]) * t
+
+    def _px_to_x(self, px: float) -> float:
+        W = max(320, int(self.canvas.winfo_width()))
+        ml, mr = 64, 16
+        x0, x1 = self.x0, self.x1
+        return x0 + (px - ml) / max(1e-9, (W - ml - mr)) * (x1 - x0)
+
+    def _update_temp_chain(self, e: float) -> None:
+        """While hovering a signal of a chain, mark its fellow signals."""
+        w = self.engine.interactive_window_keV(e, self.model)
+        best_i = None
+        best_d = w
+        for i, pc in enumerate(self.peak_corr):
+            d = abs(pc - e)
+            if d <= best_d:
+                best_d = d
+                best_i = i
+        new: List[Tuple[float, str]] = []
+        entries = self.hints.get(best_i) if best_i is not None else None
+        if entries:
+            # the engine keeps the best (highest-score) series first - the
+            # blue marks and the box text follow that one series only
+            nid = str(self.peaks[best_i].get("na_id") or "")
+            entry = entries[0]
+            label, score, ids = entry[0], entry[1], entry[2]
+            new = [(self.na_pos[o], o) for o in ids
+                   if o != nid and o in self.na_pos]
+            txt = (f"{', '.join(ids)} match to {label}: score {score:.0f}")
+            # the WHOLE chain, line by line: ✓ where a peak stands, – where
+            # the line has no peak in this spectrum (U238_weak shows only a
+            # few, the box now names them all)
+            st = entry[4] if len(entry) > 4 else []
+            if st:
+                txt += " · lines " + " ".join(
+                    f"{float(le):.0f}{'✓' if na else '–'}" for le, na in st)
+            self._temp_chain_text = txt
+        else:
+            self._temp_chain_text = ""
+        if new != self.temp_chain:
+            self.temp_chain = new
+            self.redraw()
+            self._draw_cross()
+
+    # --- mouse: click / pan / zoom -----------------------------------------
+
+    def _on_click(self, ev) -> None:
+        if self._X is None:
+            return
+        # bulletproof edit hit: the click lands on a DRAWN dot/ring/label of
+        # an existing mark? then edit that mark (no geometry guesswork)
+        m0 = self._mark_at(ev.x, ev.y)
+        if m0 is not None:
+            self._open_selectbox(m0, ev.x_root, ev.y_root)
+            return
+        e = self._px_to_x(ev.x)
+        # existing mark? then edit it - the hit zone covers the dot (and its
+        # calibration ring) AND the label text centred above the dot: a click
+        # on the name must edit the mark, not create a second one
+        for m in self.marks:
+            cx = float(m["centroid"])
+            px = self._X(cx)
+            if abs(px - ev.x) <= 10 and abs(self._Y(self._value_at(cx))
+                                            - ev.y) <= 10:
+                self._open_selectbox(m, ev.x_root, ev.y_root)
+                return
+            if self._Y is not None:
+                py = self._Y(self._value_at(cx))
+                lbl_y = max(34.0, py - 16.0)   # label row above the dot
+                if abs(px - ev.x) <= 40 and abs(lbl_y - ev.y) <= 10:
+                    self._open_selectbox(m, ev.x_root, ev.y_root)
+                    return
+        x_raw = self.engine.interactive_invert_fit(
+            self.fit, e, self.energies[0], self.energies[-1])
+        m = {"na": self._next_na(), "x_raw": x_raw, "nuclide": None,
+             "line": None, "calibrate": False, "centroid": e,
+             "fwhm": 0.0, "roi": 0.0}
+        self.marks.append(m)
+        self._recalc()
+        self._open_selectbox(m, ev.x_root, ev.y_root)
+
+    def _pan_press(self, ev) -> None:
+        self._pan = (ev.x, ev.y, self.x0, self.x1, *self._y_bounds())
+
+    def _pan_move(self, ev) -> None:
+        if self._pan is None or self._X is None:
+            return
+        px, py, x0, x1, y0, y1 = self._pan
+        W = max(320, int(self.canvas.winfo_width()))
+        ml, mr = 64, 16
+        H = max(240, int(self.canvas.winfo_height()))
+        mt, mb = 26, 44
+        dx = (ev.x - px) / max(1e-9, (W - ml - mr)) * (x1 - x0)
+        span = x1 - x0
+        nx0 = x0 - dx
+        nx1 = nx0 + span
+        # stay near the spectrum: +/- 25 % of the full span
+        full = max(1e-9, (self.energies[-1] - self.energies[0]))
+        pad = 0.25 * full
+        lo, hi = self.energies[0] - pad, self.energies[-1] + pad
+        if nx0 < lo:
+            nx0, nx1 = lo, lo + span
+        if nx1 > hi:
+            nx0, nx1 = hi - span, hi
+        self.x0, self.x1 = nx0, nx1
+        dy = (ev.y - py) / max(1e-9, (H - mt - mb)) * (y1 - y0)
+        self.y0, self.y1 = y0 + dy, y1 + dy
+        self.manual_y = True
+        self.redraw()
+
+    def _pan_release(self, _e) -> None:
+        self._pan = None
+
+    def _on_wheel(self, ev, up: Optional[bool] = None) -> None:
+        if self._X is None:
+            return
+        if up is None:
+            up = ev.delta > 0
+        factor = 0.85 if up else 1.18
+        e = self._px_to_x(ev.x)
+        x0, x1 = self.x0, self.x1
+        span = (x1 - x0) * factor
+        span = max(5.0, min(span, (self.energies[-1] - self.energies[0]) * 1.5))
+        frac = (e - x0) / max(1e-9, (x1 - x0))
+        nx0 = e - frac * span
+        full = max(1e-9, (self.energies[-1] - self.energies[0]))
+        pad = 0.25 * full
+        lo, hi = self.energies[0] - pad, self.energies[-1] + pad
+        if nx0 < lo:
+            nx0 = lo
+        if nx0 + span > hi:
+            nx0 = hi - span
+        self.x0, self.x1 = nx0, nx0 + span
+        self.redraw()
+
+    # --- info box (follows the cursor) -------------------------------------
+
+    def _draw_infobox(self) -> None:
+        if self.ibox is not None:
+            try:
+                self.ibox.destroy()
+            except tk.TclError:
+                pass
+        pal = self._colors()
+        # V0.23.3: an embedded panel placed OVER the plot (place()), not an
+        # OS window - on some Windows setups a Toplevel here inherited the
+        # full-screen state of the plot; a panel inside the window can
+        # never do that, and it is always above the spectrum
+        self.ibox = tk.Frame(self.top, bg=pal["box"],
+                             highlightthickness=1,
+                             highlightbackground=pal["grid"])
+        self._ib_labels = []
+        for _ in range(12):
+            lbl = tk.Label(self.ibox, anchor="w", bg=pal["box"],
+                           fg=pal["fg"], font=("Helvetica", 9), justify="left")
+            lbl.pack(fill="x", padx=6)
+            self._ib_labels.append(lbl)
+        # The hover box lies over the plot: its widgets must not swallow the
+        # clicks/motions that belong to the plot underneath (e.g. editing a
+        # mark under the box) - forward them to the canvas logic
+        for w in [self.ibox] + list(self.ibox.winfo_children()):
+            w.bind("<Button-1>", self._ibox_click, add="+")
+            w.bind("<Motion>", self._ibox_motion, add="+")
+
+    def _hide_infobox(self) -> None:
+        if self.ibox is not None:
+            try:
+                self.ibox.place_forget()
+            except tk.TclError:
+                pass
+
+    @staticmethod
+    def _cand_text(cnd: Dict[str, object], indent: str = "  ") -> str:
+        """One candidate row; a chain member is named as such (V0.23:
+        Pb212 in a Th232 spectrum shows its chain)."""
+        tag = f"  [{cnd['chain']}]" if cnd.get("chain") else ""
+        return (f"{indent}{cnd['label']}  {float(cnd['line']):.1f} keV  "
+                f"score {float(cnd['score']):.0f}  "
+                f"(d{float(cnd['delta']):+.1f}){tag}")
+
+    @classmethod
+    def _cand_line(cls, cnd: Dict[str, object]) -> str:
+        return cls._cand_text(cnd, "  ")
+
+    def _mark_at(self, px: float, py: float) -> Optional[Dict[str, object]]:
+        """The mark whose drawn dot/ring/label item sits at (px, py)."""
+        try:
+            for it in self.canvas.find_overlapping(px - 3, py - 3,
+                                                   px + 3, py + 3):
+                m = getattr(self, "_mark_items", {}).get(it)
+                if m is not None:
+                    return m
+        except tk.TclError:
+            pass
+        return None
+
+    def _canvas_xy(self, ev) -> Tuple[float, float]:
+        """Screen (root) coordinates -> canvas coordinates."""
+        return (ev.x_root - self.canvas.winfo_rootx(),
+                ev.y_root - self.canvas.winfo_rooty())
+
+    def _ibox_click(self, ev) -> str:
+        # a click on the hover box must still edit the mark underneath
+        x, y = self._canvas_xy(ev)
+        if self._mark_at(x, y) is not None:
+            self._on_click(type("Ev", (), {"x": x, "y": y,
+                                           "x_root": ev.x_root,
+                                           "y_root": ev.y_root})())
+        return "break"
+
+    def _ibox_motion(self, ev) -> None:
+        # motion over the hover box: when the pointer is on a mark, the box
+        # steps aside so the click reaches the canvas
+        x, y = self._canvas_xy(ev)
+        if self._over_mark(x, y):
+            self._hide_infobox()
+
+    def _update_infobox(self, e: float, root_x: int, root_y: int) -> None:
+        if self.ibox is None:
+            return
+        if self.box is not None:
+            # the selection panel is open: the hover box would sit on top of
+            # it near the cursor and fight for the same spot - stay hidden
+            # while the panel is open
+            self._hide_infobox()
+            return
+        try:
+            pal = self._colors()
+            # V0.23: while an OFFSET calibration is active the box shows the
+            # old suggestions (raw axis) next to the new ones (offset applied),
+            # both with their score - the user picks either. After a linear or
+            # polynomial fit only the plain list of the calibrated axis.
+            offset_only = bool(self.fit) and int(self.fit.get("degree", 0)) == 0
+            lines: List[str] = []
+            if offset_only:
+                raw_e = self.engine.interactive_invert_fit(
+                    self.fit, e, self.energies[0], self.energies[-1])
+                lines.append(f"{e:.1f} keV (calibrated)   [raw {raw_e:.1f}]")
+                lines.append("raw axis:")
+                cands = self.engine.interactive_candidates_at(
+                    raw_e, self.model, 3)
+                lines += [self._cand_line(c) for c in cands] or ["  -"]
+                lines.append("offset axis:")
+                cands = self.engine.interactive_candidates_at(
+                    e, self.model, 3)
+                lines += [self._cand_line(c) for c in cands] or ["  -"]
+            else:
+                lines.append(f"{e:.1f} keV")
+                cands = self.engine.interactive_candidates_at(e, self.model, 6)
+                lines += [self._cand_line(c) for c in cands]
+                if not cands:
+                    lines.append("no line in the match window")
+            txt = getattr(self, "_temp_chain_text", "")
+            if txt:
+                lines.append(txt)
+            for lbl, text in zip(self._ib_labels, lines + [""] * 8):
+                lbl.configure(text=text, fg=(pal["chain"] if text == txt and txt
+                                             else pal["fg"]))
+            self.ibox.update_idletasks()
+            w = self.ibox.winfo_reqwidth()
+            h = self.ibox.winfo_reqheight()
+            # place() coordinates are relative to the interactive window; the
+            # cursor is the BOTTOM-LEFT corner of the panel - it hangs above
+            # the cursor and never covers the mark under it; near the top of
+            # the window it flips below the cursor
+            ox = self.top.winfo_rootx()
+            oy = self.top.winfo_rooty()
+            tw = max(320, self.top.winfo_width())
+            th = max(240, self.top.winfo_height())
+            cx = root_x - ox
+            cy = root_y - oy
+            px = min(max(4, cx + 2), max(4, tw - w - 4))
+            py = cy - h - 8
+            if py < 4:
+                py = min(cy + 20, max(4, th - h - 4))
+            self.ibox.place(x=px, y=py)
+            self.ibox.lift()
+            self.ibox.update_idletasks()   # flush right away (see panel note)
+        except tk.TclError:
+            pass
+
+    # --- selection box ------------------------------------------------------
+
+    def _open_selectbox(self, m: Dict[str, object], root_x: int, root_y: int) -> None:
+        if self.box is not None:
+            try:
+                self.box.destroy()
+            except tk.TclError:
+                pass
+        pal = self._colors()
+        # V0.23.3: an embedded panel placed OVER the plot (place()), not an
+        # OS window - on some Windows setups a Toplevel here inherited the
+        # full-screen state of the plot; a panel inside the window can never
+        # do that, and it is always above the spectrum ("window in window")
+        box = tk.Frame(self.top, bg=pal["box"],
+                       highlightthickness=1,
+                       highlightbackground=pal["grid"])
+        self.box = box
+
+        def close_panel() -> None:
+            try:
+                box.destroy()
+            except tk.TclError:
+                pass
+            self.box = None
+            self.redraw()   # the spectrum shows the final state right away
+        head = tk.Label(box, bg=pal["box"], fg=pal["fg"],
+                        font=("Helvetica", 10, "bold"))
+        head.pack(anchor="w", padx=8, pady=(6, 2))
+        fit_lbl = tk.Label(box, bg=pal["box"], fg=pal["fg"], font=("Helvetica", 8))
+        fit_lbl.pack(anchor="w", padx=8, pady=(0, 2))
+
+        def refresh_head() -> None:
+            sel = (f" = {self.engine.nuclide_label(str(m['nuclide']))} "
+                   f"({float(m['line']):.1f} keV)" if m.get("line") is not None
+                   and m.get("nuclide") else " (no selection)")
+            head.configure(text=f"{m['na']} @ {float(m['centroid']):.1f} keV{sel}")
+            fit_lbl.configure(text=str(self.fit.get("model")) if self.fit
+                              else "axis: raw (no calibration)")
+
+        cand_frame = ttk.Frame(box)
+        cand_frame.pack(fill="x", padx=8, pady=2)
+
+        def clear_frame() -> None:
+            for w in cand_frame.winfo_children():
+                w.destroy()
+
+        # V0.23: the data/display mode of this mark in the report PDF -
+        # simple dashed annotation, or the ROI + FWHM representation of the
+        # manual overlay mode (red area + triangles). Enabled once a single
+        # nuclide was picked.
+        mode_row = ttk.Frame(box)
+        mode_row.pack(fill="x", padx=8, pady=(2, 0))
+        tk.Label(mode_row, text="PDF display:", bg=pal["box"], fg=pal["fg"],
+                 font=("Helvetica", 9)).pack(side="left")
+        mode_var = tk.StringVar(value="roi" if m.get("roi_mode") else "simple")
+
+        def set_mode() -> None:
+            m["roi_mode"] = (mode_var.get() == "roi")
+
+        mode_rb1 = ttk.Radiobutton(mode_row, text="simple annotation",
+                                   value="simple", variable=mode_var,
+                                   command=set_mode, state="disabled")
+        mode_rb1.pack(side="left", padx=(6, 0))
+        mode_rb2 = ttk.Radiobutton(mode_row, text="ROI + FWHM", value="roi",
+                                   variable=mode_var, command=set_mode,
+                                   state="disabled")
+        mode_rb2.pack(side="left", padx=(6, 0))
+        if m.get("nuclide") is not None:
+            mode_rb1.configure(state="normal")
+            mode_rb2.configure(state="normal")
+
+        def pick(key: Optional[str], line: Optional[float],
+                 chain: str = "") -> None:
+            m["nuclide"] = key
+            m["line"] = line
+            cal_btn.configure(state="normal" if key and line is not None
+                              else "disabled")
+            chain_btn.configure(state="normal" if key and chain
+                                else "disabled")
+            chain_nc_btn.configure(state="normal" if key and chain
+                                   else "disabled")
+            st = "normal" if key else "disabled"
+            mode_rb1.configure(state=st)
+            mode_rb2.configure(state=st)
+            refresh_head()
+            self.redraw()   # label/ring update in the spectrum at once
+
+        def show_candidates() -> None:
+            clear_frame()
+            # V0.23: ALL nuclides whose line falls inside the match window -
+            # a scrollable list, every row with its score. The window bounds
+            # keep the list sensible: far-away nuclides never appear.
+            cands = self.engine.interactive_candidates_at(
+                float(m["centroid"]), self.model, 100)
+            if not cands:
+                tk.Label(cand_frame, text="no line in the match window",
+                         bg=pal["box"], fg=pal["fg"],
+                         font=("Helvetica", 9)).pack(anchor="w")
+                return
+            lb = tk.Listbox(cand_frame, height=10, exportselection=False,
+                            bg=pal["box"], fg=pal["fg"],
+                            selectbackground=pal["grid"],
+                            font=("Helvetica", 9))
+            sb = ttk.Scrollbar(cand_frame, orient="vertical", command=lb.yview)
+            lb.configure(yscrollcommand=sb.set)
+            lb.pack(side="left", fill="both", expand=True)
+            sb.pack(side="right", fill="y")
+            for cnd in cands:
+                lb.insert("end", self._cand_text(cnd, " "))
+
+            def on_row(e) -> None:
+                idx = lb.nearest(e.y)
+                bb = lb.bbox(idx)
+                if bb and bb[1] < e.y and 0 <= idx < len(cands):
+                    c = cands[idx]
+                    pick(str(c["nuclide"]), float(c["line"]),
+                         str(c.get("chain") or ""))
+
+            lb.bind("<ButtonRelease-1>", on_row)
+
+        def show_override() -> None:
+            name = ov_entry.get().strip()
+            key = self.engine.known_nuclide_key(name) if name else None
+            head_alias = ""
+            if not key and name:
+                # "Ba" / "Ba-X" / "Barium" style names: the X-ray lines of a
+                # decay are named after the element whose shell radiates
+                # (NUCLIDE_XRAY_LINE_NAMES) - resolve them to their nuclide
+                low = name.lower().replace(" ", "").replace("-", "")
+                for _k, _nm in self.engine.NUCLIDE_XRAY_LINE_NAMES.items():
+                    el = _nm.lower().replace("-x", "")
+                    if low == el or low == _nm.lower().replace("-", ""):
+                        key = _k
+                        head_alias = _nm
+                        break
+            if not key:
+                clear_frame()
+                tk.Label(cand_frame, text=f"'{name}' is not in the database",
+                         bg=pal["box"], fg="#dc2626",
+                         font=("Helvetica", 9)).pack(anchor="w")
+                return
+            clear_frame()
+            mem = self.engine.interactive_chain_labels(key)
+            head_txt = head_alias or self.engine.nuclide_label(key)
+            if mem:
+                head_txt += f"  [{mem} chain]"
+            head_txt += " - pick a line:"
+            tk.Label(cand_frame, text=head_txt,
+                     bg=pal["box"], fg=pal["fg"], font=("Helvetica", 9)).pack(anchor="w")
+            xr = tuple(self.engine.NUCLIDE_XRAY_COMPLEMENTS.get(key) or ())
+            xnm = str(self.engine.NUCLIDE_XRAY_LINE_NAMES.get(key) or "")
+            for le, amp in self.engine.interactive_nuclide_lines(key)[:8]:
+                tname = xnm if (xnm and any(abs(float(le) - float(x)) <= 1.0
+                                            for x in xr)) else ""
+                ttk.Button(
+                    cand_frame,
+                    text=((f"{tname}  " if tname else "")
+                          + f"{le:.1f} keV  (rel {amp:.2f})"),
+                    command=lambda k=key, e=le, ch=mem: pick(k, e, ch)).pack(
+                    fill="x", pady=1)
+
+        ov_row = ttk.Frame(box)
+        ov_row.pack(fill="x", padx=8, pady=2)
+        tk.Label(ov_row, text="override:", bg=pal["box"], fg=pal["fg"],
+                 font=("Helvetica", 9)).pack(side="left")
+        ov_entry = ttk.Entry(ov_row, width=12)
+        ov_entry.pack(side="left", padx=(4, 0))
+        ttk.Button(ov_row, text="show lines", width=10,
+                   command=show_override).pack(side="left", padx=(4, 0))
+
+        btn_row = ttk.Frame(box)
+        btn_row.pack(fill="x", padx=8, pady=(2, 6))
+        cal_btn = ttk.Button(btn_row, text="calibrate", width=10,
+                             state="disabled")
+        cal_btn.pack(side="left")
+        # V0.23 chain auto-mode: only enabled once a chain member was picked
+        chain_btn = ttk.Button(btn_row, text="chain auto + calibrate",
+                               state="disabled")
+        chain_btn.pack(side="left", padx=(6, 0))
+        # V0.23: the same assignment as pure annotations - no calibration
+        chain_nc_btn = ttk.Button(btn_row, text="chain auto (no calib)",
+                                  state="disabled")
+        chain_nc_btn.pack(side="left", padx=(6, 0))
+
+        def do_calibrate() -> None:
+            m["calibrate"] = True
+            self._refit_from_anchors()
+            refresh_head()
+
+        def do_chain_auto() -> None:
+            if self._chain_auto_assign(m):
+                close_panel()
+
+        def do_chain_auto_nocal() -> None:
+            if self._chain_auto_assign(m, with_calib=False):
+                close_panel()
+
+        cal_btn.configure(command=do_calibrate)
+        chain_btn.configure(command=do_chain_auto)
+        chain_nc_btn.configure(command=do_chain_auto_nocal)
+        ttk.Button(btn_row, text="keep NA / no selection", width=20,
+                   command=close_panel).pack(side="left", padx=(6, 0))
+        # the candidate list is ALWAYS shown - also when editing an existing
+        # mark, so a new nuclide can be re-assigned right away (the old code
+        # restored the selection WITHOUT the list: the mask had nothing to
+        # pick from - that was the "re-edit does not work" bug)
+        show_candidates()
+        if m.get("nuclide") is not None or m.get("line") is not None:
+            pick(m.get("nuclide"), m.get("line"),
+                 self.engine.interactive_chain_labels(str(m.get("nuclide"))))
+
+        def do_delete() -> None:
+            try:
+                self.marks.remove(m)
+            except ValueError:
+                pass
+            self._refit_from_anchors()
+            close_panel()
+
+        ttk.Button(btn_row, text="delete mark", width=10,
+                   command=do_delete).pack(side="left", padx=(6, 0))
+        ttk.Button(btn_row, text="Done", width=6,
+                   command=close_panel).pack(side="left", padx=(6, 0))
+        refresh_head()
+        box.update_idletasks()
+        w = box.winfo_reqwidth()
+        h = box.winfo_reqheight()
+        # place() coordinates are relative to the interactive window; the
+        # cursor is the BOTTOM-LEFT corner of the panel, so it opens ABOVE
+        # the click and never covers the mark being edited; near the window
+        # top it flips below
+        ox = self.top.winfo_rootx()
+        oy = self.top.winfo_rooty()
+        tw = max(320, self.top.winfo_width())
+        th = max(240, self.top.winfo_height())
+        cx = root_x - ox
+        cy = root_y - oy
+        px = min(max(4, cx + 2), max(4, tw - w - 4))
+        py = cy - h - 8
+        if py < 4:
+            py = min(cy + 20, max(4, th - h - 4))
+        box.place(x=px, y=py)
+        box.lift()
+        # flush the geometry of the placed children at once - without this
+        # pass the panel can show up empty until the next event (mouse
+        # motion) on some Windows/Tk setups
+        box.update_idletasks()
+
+    # --- end of session ------------------------------------------------------
+
+    def _to_pdf(self) -> None:
+        smooth = str(self.gui.smooth_var.get())
+        smooth_w = 0
+        try:
+            smooth_w = 0 if smooth.strip().lower() in ("", "none") else int(float(smooth))
+        except ValueError:
+            smooth_w = 0
+        spec = {
+            "sample": self.sample,
+            "background": self.background,
+            "scale": 1.0,
+            "smooth": smooth_w,
+            "clip": bool(self.gui.clip_neg_var.get()),
+            # V0.23: the section-5 log checkbox also shapes the interactive
+            # report (log twin pages), like the --log-plot of the other modes
+            "log_plot": bool(self.gui.log_plot_var.get()),
+            "ranges": [[float(r[0]), float(r[1])] for r in (self.gui.ranges or [])],
+            # V0.23: the variant the window uses per chain, so the report's
+            # chain scheme page matches the chain the user evaluated
+            "chain_variants": dict(getattr(self.gui, "chain_variant_choice", {})
+                                   or {}),
+            "marks": [{"na": str(m["na"]), "x": float(m["x_raw"]),
+                       "nuclide": m.get("nuclide"), "line": m.get("line"),
+                       "calibrate": bool(m.get("calibrate")),
+                       "roi_mode": bool(m.get("roi_mode"))}
+                      for m in self.marks],
+        }
+        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        path = os.path.join(OUTPUT_DIR, "interactive_spec.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(spec, fh, indent=1)
+        for w in (self.box, self.ibox):
+            if w is not None:
+                try:
+                    w.destroy()
+                except tk.TclError:
+                    pass
+        self.top.destroy()
+        self.gui.interactive_button.configure(state="disabled")
+        self.gui._start_interactive_pdf(path)
+
+    def _on_close(self) -> None:
+        if self.marks or self.fit:
+            if not messagebox.askyesno(
+                    "Cancel interactive mode?",
+                    "Discard all marks and the calibration?\n"
+                    "The PDF report is written only with 'To PDF report'."):
+                return
+        for w in (self.box, self.ibox):
+            if w is not None:
+                try:
+                    w.destroy()
+                except tk.TclError:
+                    pass
+        self.top.destroy()
+        self.gui.interactive_window = None
 
 
 def main() -> None:
