@@ -176,7 +176,7 @@ spectrum opens in its own window and you decide signal by signal what it is.
 Nothing is assigned or fitted automatically - you mark, identify and calibrate,
 and the app writes a report of what you found.
 
-![Gamma Ninja GUI](assets/interactive.png)
+![Gamma Ninja GUI](assets/Interactive.png)
 
 1. **Look around** - pan with the right mouse button (drag), zoom with the
    wheel, "Reset view" restores the view, "Reset calibration" drops the axis
