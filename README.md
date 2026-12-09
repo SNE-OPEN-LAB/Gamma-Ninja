@@ -165,58 +165,57 @@ nuclides with a role each (ROI/FWHM, calibrate, overlay) · 4 smoothing ·
 5 plot ranges and log views · 6 Compton pattern analysis.
 Below section 1 the **Analysis Options** box holds the three ways to read a
 spectrum: **Auto Detect**, **Manual Overlay** (the old "Run analysis") and
-**Interactive Mode** (V0.23). "Dark output" and "Open PDF afterwards" sit in
-the top-right row of the window. Preview of every PDF page in the window ·
-File / Settings / Help menus.
+**Interactive Mode** (V0.23). "Dark output", "Open PDF afterwards" and
+"Matrix mode" (green on black) sit in the top-right row of the window.
+Preview of every PDF page in the window · File / Settings / Help menus.
 
 ## Interactive Mode (V0.23)
 
-"Interactive Mode" opens the net spectrum in its own window: pan with the
-right mouse button (drag), zoom with the wheel, "Reset view" restores the
-view and "Reset calibration" drops the axis fit and all calibration anchors
-(the marks stay). Hovering shows a small info
-box that travels with the cursor - the energy at the cursor and the likely
-nuclides with a score 0-100 (match window of the resolution model × line
-strength; a chain member is named as such, e.g. Pb212 shows
-[thorium series]); a signal of a decay chain names the series and its score and
-marks the fellow signals of the series as long as you hover. A left click
-marks the signal (NA1, NA2, ...) and opens the selection box: pick a
-proposed nuclide, or type one in as an override (its line list appears),
-then "calibrate" (crowbar method: one anchor = offset, two = linear,
-three+ = polynomial; the box lists every nuclide whose line falls inside the
-match window, scrollable, each with its score). When the picked nuclide is a
-chain member, "chain auto + calibrate" asks whether the dominant signals of
-the chain (rel. strength >= 0.2) shall be assigned to the peaks that carry
-them and the axis calibrated over all of them. The anchors are marked with a
-green ring; deleting a mark falls back to the remaining anchors. The interactive window clips negative net counts to 0 like the other
-modes via the section-1 checkbox "Clip negative net counts to 0" (all
-analysis modes, engine --clip); the candidate lists and the PDF name the
-Barium K X-ray of a Cs-137 sample "Ba-X" ("Ba" works as an override);
-the "Matrix mode" checkbox (top-right) switches the whole app - PDF
-included (--matrix) - to green on black while functional colours keep
-their meaning.
-The interactive window adds a "Log y-axis" checkbox (symlog, like the
-PDF's log views); its inventory smooths once, like the auto path.
-Re-clicking a mark reopens its box for edits; both hover/selection
-boxes hang with the cursor as bottom-left corner (above the click).
-The window starts full screen; the hover lists the whole matched chain
-line by line (tick = peak present, dash = absent), using the auto
-"reaches it too" window; the hover/selection boxes are embedded panels
-placed over the plot (no OS windows, V0.23.3).
-The report's annotations follow the Auto Detect look (dashed vertical line,
-label at its top); a mark can switch to "ROI + FWHM", which draws it like the
-manual overlay mode (red area, FWHM line, triangle) and adds FWHM/ROI to the
-table; an interactively evaluated chain adds its decay-scheme page to the report. "keep NA / no selection" leaves the mark
-unassigned; existing marks can be clicked again (assign / delete / calibrate).
-"While an offset calibration is active" the info box shows old and new
-suggestions side by side with their scores. "To PDF report" ends the mode
-and writes the report PDF (`<date>_interactive.pdf`): page 1 the spectrum
-with the table of your signals (centroid, delta, FWHM, ROI counts; an NA
-without a selection lists its best candidates with score and delta), then
-the zoom pages of section 5, the scheme pages of the selected nuclides, the
-line overview of chains and reference nuclides, and the console report.
-Sections 4 & 5 shape the report only; the window shows the census-smoothed
-spectrum. X asks before discarding.
+Interactive Mode is for the spectrum you want to read yourself: the net
+spectrum opens in its own window and you decide signal by signal what it is.
+Nothing is assigned or fitted automatically - you mark, identify and calibrate,
+and the app writes a report of what you found.
+
+![Gamma Ninja GUI](assets/interactive.png)
+
+1. **Look around** - pan with the right mouse button (drag), zoom with the
+   wheel, "Reset view" restores the view, "Reset calibration" drops the axis
+   fit and all calibration anchors (the marks stay). The window starts full
+   screen; the "Log y-axis" checkbox keeps weak lines visible next to a
+   strong one.
+2. **Hover** - a small info box follows the cursor: the energy at the cursor
+   and the likely nuclides with a score 0-100. A member of a decay chain is
+   named as such (e.g. Pb212 shows [thorium series]); while you hover such a
+   signal the fellow signals of the series are marked in the spectrum, and
+   the box lists the whole matched chain line by line - tick where a peak
+   stands, dash where the line has no peak in this spectrum.
+3. **Left click marks a signal** (NA1, NA2, ...) and opens the selection
+   box: pick one of the proposed nuclides (a scrollable list of every
+   nuclide whose line falls inside the match window, each with its score),
+   type a name in as an override (its line list appears), switch the mark to
+   "ROI + FWHM" (it is drawn like the manual overlay mode and the table adds
+   FWHM and ROI counts), or "keep NA / no selection". Every mark can be
+   clicked again later: assign, delete, calibrate.
+4. **Calibrate the axis** - a calibrated mark becomes an anchor, marked with
+   a green ring: one anchor shifts the axis as a constant offset, two fit a
+   straight line, three or more a polynomial; deleting an anchor falls back
+   to the remaining ones. When the picked nuclide is a chain member the box
+   offers "chain auto + calibrate" - the dominant signals of the chain (rel.
+   strength >= 0.2) are assigned to the peaks that carry them and the axis is
+   calibrated over all of them, one click instead of marking each member by
+   hand - and "chain auto (no calib)", which annotates the same signals
+   without touching the axis. While an offset calibration is active the info
+   box shows the old suggestions next to the new ones, each with its score.
+5. **"To PDF report"** ends the mode and writes the report PDF
+   (`<date>_interactive.pdf`): page 1 the spectrum with the table of your
+   signals (centroid, delta, FWHM, ROI counts; an NA without a selection
+   lists its best candidates with score and delta), then the zoom pages of
+   section 5, the decay-scheme pages of the selected nuclides, the line
+   overview of chains and reference nuclides, and the console report.
+
+Sections 4 and 5 (smoothing, plot ranges) shape the report only - the peak
+work happens at the mouse. Closing the window with X asks before discarding
+marks and calibration.
 
 ## Auto Detect
 
@@ -322,7 +321,7 @@ soon as it is in the folder. Settings → "Hide page logo" switches the seal off
 | V0.20 | decay-scheme pages with readable rare-branch labels and our own text, spectrum peak labels anchored on the peak |
 | V0.21 | Compton pattern names its peak; manual mode can fit the axis over all chosen lines |
 | V0.22 | Auto Detect: one fingerprint window per decay chain, axis notes carry their own signal lines, a series that only borrows another series' fingerprint is named and held below the line - single nuclides untouched |
-| V0.23 | Interactive Mode: net spectrum in its own window with pan and zoom, hover shows likely nuclides with a score, left click marks NA1, NA2, ... and opens the selection box (candidate / override / calibrate, crowbar method offset-linear-poly, green ring = calibration anchor, chain fingerprint as hover hint); report PDF with the user's signal table; markers sit exactly at the clicked position (no snap) and on the spectrum line (interpolated); chain members are named in the candidate lists; start buttons moved into the "Analysis Options" box below section 1, "Dark output" and "Open PDF afterwards" to the top-right row |
+| V0.23 | Interactive Mode: the net spectrum in its own window - pan and zoom, hover shows likely nuclides with a score, left click marks a signal and you identify and calibrate it yourself (candidate list, override, anchors marked green, chain auto-assign); the report PDF carries your signal table. UI: start buttons moved into the "Analysis Options" box below section 1, "Dark output" and "Open PDF afterwards" to the top-right row |
 
 The running version number sits small and grey in the bottom-right corner of the
 window and in the title of the ReadMe window.

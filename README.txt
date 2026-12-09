@@ -174,94 +174,57 @@ row and the Auto Detect button:
      holds them.
 
   Interactive Mode (V0.23, in the Analysis Options box)
-     The net spectrum in its own window - pan with the right mouse button
-     (drag), zoom with the wheel, "Reset view" restores, and "Reset calibration" drops
-     the axis fit and all calibration anchors (the marks stay). Hovering the cursor
-     over a signal shows a small info box that travels with the mouse: the
-     energy at the cursor and the likely nuclides with a score (0-100, from
-     the match window of the resolution model and the line strength; a chain
-     member is named as such, e.g. Pb212 shows [thorium series]). When the
-     hovered signal belongs to a decay chain, the box names the series and
-     its score and the other signals of the series are marked in the
-     spectrum as long as you hover (blue ticks).
-     A left click marks the signal ("NA1", "NA2", ...) and opens the
-     selection box: pick one of the proposed nuclides, or type a name in as
-     an override - the line list of that nuclide appears, e.g. for Bi214 the
-     609.3 keV line - and then "calibrate".
-     The box lists EVERY nuclide whose line falls inside the match window in
-     a scrollable list, each with its score - the window keeps the far-away
-     nuclides out, so the list stays sensible. When the picked nuclide is a
-     chain member, the box offers "chain auto + calibrate": it asks whether
-     A second button, "chain auto (no calib)", assigns the same dominant
-     chain signals as pure annotations - no calibration anchor.
-     the dominant signals of that chain (rel. strength >= 0.2) shall be
-     assigned to the peaks that carry them and the axis be calibrated over
-     all of them - one click instead of marking each series member by hand.
-     The report's annotations follow the Auto Detect look: a dashed vertical
-     line with the label at its top. A mark can carry a second display mode,
-     "ROI + FWHM": the signal is then drawn like in the manual overlay mode
-     (red area, FWHM line, triangle at the tip) and the table adds FWHM and
-     ROI counts - the simple mode lists centroid, delta and the calibration
-     mode. When a chain was evaluated interactively, its decay-scheme page is
-     added to the report as well. The calibration is the crowbar
-     method of V0.23: one calibrated signal shifts the axis as a constant
-     offset, two as a straight line, three or more as a polynomial; the
-     calibration anchors are marked with a green ring (legend in the window)
-     and deleting such a mark falls back to the remaining anchors. The user
-     knows the sample better than the axis: an override plus "calibrate"
-     fixes a brutal offset or gain error the automatic suggestions cannot
-     see. "keep NA / no selection" leaves the mark unassigned. Every mark
-     can be clicked again later: assign, delete, calibrate.
-     While an offset calibration is active the info box shows the old
-     suggestions (raw axis) next to the new ones (offset applied), both with
-     their score; after a linear or polynomial fit it shows the plain list
-     of the calibrated axis.
-     "To PDF report" ends the mode: the window packs the session into
-     OUTPUT/interactive_spec.json and the engine writes the report PDF
+     For the spectrum you want to read yourself: the net spectrum opens in
+     its own window and you decide signal by signal what it is. Nothing is
+     assigned or fitted automatically.
+
+     Look around: pan with the right mouse button (drag), zoom with the
+     wheel, "Reset view" restores the view, "Reset calibration" drops the
+     axis fit and all calibration anchors (the marks stay). The window
+     starts full screen ("Full screen" checkbox toggles it); the
+     "Log y-axis" checkbox keeps weak lines visible next to a strong one.
+
+     Hover: a small info box follows the cursor - the energy at the cursor
+     and the likely nuclides with a score (0-100). A member of a decay
+     chain is named as such (Pb212 shows [thorium series]); while you
+     hover such a signal the fellow signals of the series are marked in
+     the spectrum, and the box lists the whole matched chain line by
+     line - tick where a peak stands, dash where the line has no peak in
+     this spectrum.
+
+     Left click: marks the signal ("NA1", "NA2", ...) and opens the
+     selection box. Pick one of the proposed nuclides - a scrollable list
+     of every nuclide whose line falls inside the match window, each with
+     its score - or type a name in as an override (the line list of that
+     nuclide appears, e.g. for Bi214 the 609.3 keV line). "keep NA / no
+     selection" leaves the mark unassigned. A mark can carry "ROI +
+     FWHM": it is then drawn like the manual overlay mode (red area, FWHM
+     line, triangle at the tip) and the table adds FWHM and ROI counts.
+     Every mark can be clicked again later: assign, delete, calibrate.
+
+     Calibrate: a calibrated mark becomes an anchor, marked with a green
+     ring. One anchor shifts the axis as a constant offset, two as a
+     straight line, three or more as a polynomial; deleting an anchor
+     falls back to the remaining ones. An override plus "calibrate" fixes
+     an offset or gain error the automatic suggestions cannot see. When
+     the picked nuclide is a chain member the box offers "chain auto +
+     calibrate" (the dominant signals of the chain, rel. strength >= 0.2,
+     are assigned to the peaks that carry them and the axis is calibrated
+     over all of them - one click instead of marking each member by hand)
+     and "chain auto (no calib)" (the same signals annotated, axis
+     untouched). While an offset calibration is active the info box shows
+     the old suggestions next to the new ones, each with its score.
+
+     "To PDF report" ends the mode and writes the report PDF
      (<date>_interactive.pdf): page 1 the spectrum with the table of your
-     signals (centroid, delta, FWHM, ROI counts - an NA without a selection
-     lists its best candidates with their score and delta), then the zoom
-     pages of section 5, the decay-scheme pages of the selected nuclides,
-     the line overview of chains and reference nuclides as always, and the
-     console report. The PDF opens when written (if "Open PDF afterwards"
-     is ticked). Smoothing (section 4) and ranges (section 5) shape the
-     report only; the window itself shows the census-smoothed spectrum.
-     Closing the window with X asks before discarding marks and
-     calibration.
-     Section 1 carries the clip checkbox ("Clip negative net counts to
-     0"): it drives ALL analysis modes - the manual/auto runs (--clip)
-     and the interactive window/report alike. The candidate lists and the
-     PDF name the Barium K X-ray of a Cs-137 sample "Ba-X" ("Ba" works
-     as an override). The Matrix mode checkbox (green on black) reaches
-     the PDF as well (--matrix / apply_matrix_plot_mode), while the
-     functional colours (NA marks, chain ticks, calibration rings) keep
-     their values so every legend stays meaningful.
-     The interactive window also carries a "Log y-axis" checkbox (a symlog
-     scale, like the PDF's log views) so weak lines stay visible next to a
-     strong one; its peak inventory smooths exactly once, like the auto path
-     (an earlier double smoothing hid weak U238 lines).
-     V0.23.2: clicking a mark again reopens its selection box for every
-     change (both boxes now hang with the cursor as their bottom-left
-     corner, above the click, so they never cover the mark; near the screen
-     top they flip below). The window starts full screen ("Full screen"
-     checkbox toggles it), and the hover box lists the WHOLE matched
-     chain line by line - tick where a peak stands, dash where the line
-     has no peak in this spectrum. The tick rule is the auto report's
-     "the chain reaches it too" window, so a peak a few keV off a line
-     (U238_weak: NA4 280.7 vs Pb214 295.2) is a chain signal there too.
-     The hover/selection boxes are embedded panels placed over the
-     plot (V0.23.3) - no OS windows at all, so nothing can ever
-     inherit the full-screen state of the plot.
-     The hover box forwards clicks/motions over a mark to the plot, so a
-     mark stays editable even while the box covers it.
-     Re-editing a mark now always shows the candidate list as well (the
-     old code restored the selection WITHOUT the list, so the mask had
-     nothing to pick from).
-     The section-5 log checkbox also shapes the interactive report:
-     every linear page gets its logarithmic twin.
-     While the selection panel is open the hover box steps aside (it would
-     sit on top of it near the cursor), and both panels flush their geometry
-     right after placing, so the list is filled at the click itself.
+     signals (centroid, delta, FWHM, ROI counts - an NA without a
+     selection lists its best candidates with their score and delta),
+     then the zoom pages of section 5, the decay-scheme pages of the
+     selected nuclides, the line overview of chains and reference
+     nuclides, and the console report. The PDF opens when written if
+     "Open PDF afterwards" is ticked. Sections 4 & 5 (smoothing, ranges)
+     shape the report only - the peak work happens at the mouse. Closing
+     the window with X asks before discarding marks and calibration.
 
   Preview on the right
      Change pages with the two arrow buttons in the preview header or in
@@ -402,19 +365,16 @@ repository; every state is also kept as a tag/commit here.
                 note carries its own signal lines, a series that only borrows
                 another series' fingerprint is named and held below the score
                 line - single nuclides are judged exactly as before
-  V0.23         Interactive Mode: the net spectrum in its own window with
-                pan and zoom, hover shows the likely nuclides with a score,
-                a left click marks NA1, NA2, ... and opens the selection box
-                (candidate, override, calibrate: crowbar method offset ->
-                linear -> polynomial, green ring = calibration anchor, chain
-                fingerprint as hover hint); the report PDF carries the user's
-                signal table. UI: the start buttons moved into the "Analysis
-                Options" box below section 1 (Auto Detect / Manual Overlay /
-                Interactive Mode), "Dark output" and "Open PDF afterwards"
-                to the top-right row, section 6 is the Compton pattern alone
-                Marks sit exactly at the clicked position (no snap) and on the
-                spectrum line (interpolated); chain members are named in the
-                candidate lists ([thorium series] for Pb212)
+  V0.23         Interactive Mode: the net spectrum in its own window - pan
+                and zoom, hover shows the likely nuclides with a score, a
+                left click marks a signal, and you identify and calibrate
+                it yourself (candidate list, override, anchors marked
+                green, chain auto-assign); the report PDF carries your
+                signal table. UI: the start buttons moved into the
+                "Analysis Options" box below section 1 (Auto Detect /
+                Manual Overlay / Interactive Mode), "Dark output" and
+                "Open PDF afterwards" to the top-right row, section 6 is
+                the Compton pattern alone
 
 DATA_SOURCES.txt names the reference works behind the numbers (BIPM - Table of
 Radionuclides, volumes 1-8, and ICRP), the license terms of that material and
