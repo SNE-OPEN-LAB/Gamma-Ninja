@@ -14287,17 +14287,47 @@ def interactive_fit_calibration(
         return None
     name = ("interactive: linear (gain + offset)" if deg == 1
             else f"interactive: polynomial degree {deg}")
-    return {"degree": deg, "coef": coef, "model": name, "anchors": pts}
+    # the anchor span: the polynomial is only trusted INSIDE it; outside the
+    # axis continues linearly with the local slope (see interactive_apply_fit)
+    # - a quadratic fitted over a few hundred keV runs wild when extrapolated
+    # to the axis edges and bends the whole spectrum there
+    return {"degree": deg, "coef": coef, "model": name, "anchors": pts,
+            "x_lo": pts[0][0], "x_hi": pts[-1][0]}
+
+
+def _poly_deriv(coef: List[float], x: float) -> float:
+    # d/dx of sum c_k x^k = sum k*c_k x^(k-1): the coefficients shift DOWN
+    # one power (no leading zero - that would shift the powers up)
+    dcoef = [i * c for i, c in enumerate(coef)][1:]
+    return _poly_eval(dcoef, x) if dcoef else 0.0
 
 
 def interactive_apply_fit(fit: Optional[Dict[str, object]], x: float) -> float:
-    """Corrected energy on the current axis (raw energy -> calibrated)."""
+    """Corrected energy on the current axis (raw energy -> calibrated).
+
+    Polynomial fits stay inside the anchor span; outside it the curve is
+    continued linearly with the local slope at the span edge - a quadratic
+    from a few anchors would otherwise bend the spectrum at the axis edges
+    (the 'umgebogen' bug, 10.12.2026)."""
     if not fit:
         return float(x)
     coef = fit.get("coef") or [0.0]
-    if int(fit.get("degree", 0)) == 0:
+    deg = int(fit.get("degree", 0))
+    if deg == 0:
         return float(x) + float(coef[0])
-    return _poly_eval(coef, float(x))
+    x = float(x)
+    x_lo = fit.get("x_lo")
+    x_hi = fit.get("x_hi")
+    if x_lo is not None and x_hi is not None:
+        x_lo = float(x_lo)
+        x_hi = float(x_hi)
+        if x < x_lo:
+            return (_poly_eval(coef, x_lo)
+                    + _poly_deriv(coef, x_lo) * (x - x_lo))
+        if x > x_hi:
+            return (_poly_eval(coef, x_hi)
+                    + _poly_deriv(coef, x_hi) * (x - x_hi))
+    return _poly_eval(coef, x)
 
 
 def interactive_invert_fit(fit: Optional[Dict[str, object]], corrected: float,

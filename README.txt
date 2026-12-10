@@ -181,8 +181,8 @@ row and the Auto Detect button:
      Look around: pan with the right mouse button (drag), zoom with the
      wheel, "Reset view" restores the view, "Reset calibration" drops the
      axis fit and all calibration anchors (the marks stay). The window
-     starts full screen ("Full screen" checkbox toggles it); the
-     "Log y-axis" checkbox keeps weak lines visible next to a strong one.
+     starts as a normal window ("Full screen" checkbox toggles full screen);
+     the "Log y-axis" checkbox keeps weak lines visible next to a strong one.
 
      Hover: a small info box follows the cursor - the energy at the cursor
      and the likely nuclides with a score (0-100). A member of a decay
@@ -222,9 +222,11 @@ row and the Auto Detect button:
      then the zoom pages of section 5, the decay-scheme pages of the
      selected nuclides, the line overview of chains and reference
      nuclides, and the console report. The PDF opens when written if
-     "Open PDF afterwards" is ticked. Sections 4 & 5 (smoothing, ranges)
-     shape the report only - the peak work happens at the mouse. Closing
-     the window with X asks before discarding marks and calibration.
+     "Open PDF afterwards" is ticked. The window's own "Smooth" box (top
+     bar, same list as section 4) and section 5 (ranges) shape the report -
+     section 4 does not apply here; the peak work happens at the mouse.
+     Closing the window with X discards the session at once - it is taken
+     as a deliberate cancel, no confirmation dialog.
 
   Preview on the right
      Change pages with the two arrow buttons in the preview header or in

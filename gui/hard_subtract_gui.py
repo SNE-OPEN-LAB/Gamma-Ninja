@@ -40,6 +40,7 @@ import builtins
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import queue
@@ -877,6 +878,14 @@ class GammaGui:
             wraplength=390,
             foreground="#555555", justify="left")
         self.input_note.pack(anchor="w", padx=6, pady=(0, 6))
+        # red warning, shown only while INPUT holds a single spectrum
+        # (packed on demand by _refresh_input_labels)
+        self.no_bg_warning = ttk.Label(
+            sec1,
+            text=("WARNING: No background spectrum detected. For a proper evaluation, "
+                  "always record a background spectrum. Without one, the analysis "
+                  "options below may produce wrong results or fail!"),
+            wraplength=390, justify="left", font=("Helvetica", 9, "bold"))
         # V0.23: the clip choice drives ALL analysis modes (engine --clip and
         # the interactive window / report)
         self.clip_neg_var = tk.BooleanVar(value=True)
@@ -934,7 +943,8 @@ class GammaGui:
             text=("Interactive Mode: the net spectrum in a window with pan and zoom - "
                   "hover shows the likely nuclides with a score, a left click marks the "
                   "signal (NA1, NA2, ...), you assign a candidate or type one in, and "
-                  "calibrate on the signal. Sections 4 & 5 only shape the PDF report."),
+                  "calibrate on the signal. The window's 'Smooth' box (top bar) and "
+                  "section 5 shape the PDF report - section 4 does not apply here."),
             wraplength=390, foreground="#555555", justify="left").pack(
             anchor="w", padx=12, pady=(2, 6))
 
@@ -2026,16 +2036,33 @@ class GammaGui:
         self.sample_label.configure(
             text=self._input_text("sample", sample),
             foreground=pal["ok_text"] if sample else pal["warn_text"])
+        single = bool(sample) and not background
         self.background_label.configure(
-            text=self._input_text("background", background),
+            text=(self._input_text("background", background) if background
+                  else ("background: none (single-spectrum mode)" if sample
+                        else "background: MISSING")),
             foreground=pal["ok_text"] if background else pal["warn_text"])
         try:
             # 'Swap roles' only makes sense for an automatic decision by counts.
             self.swap_button.configure(state="normal" if source == "counts" else "disabled")
         except tk.TclError:
             pass
+        # the red warning rides below section 1 while a single spectrum is in use
+        try:
+            if single:
+                self.no_bg_warning.configure(foreground=pal["warn_text"])
+                self.no_bg_warning.pack(after=self.input_note,
+                                        anchor="w", padx=6, pady=(0, 6))
+            else:
+                self.no_bg_warning.pack_forget()
+        except tk.TclError:
+            pass
         if sample and background:
             self.status_var.set(f"INPUT folder: {INPUT_DIR}   (roles: from {source})")
+        elif sample:
+            self.status_var.set(
+                f"INPUT folder: {INPUT_DIR}   -   single spectrum, no background "
+                "(see the red warning)")
         else:
             found = ", ".join(os.path.basename(p) for p in self._input_candidates()) or "no CSV file"
             self.status_var.set(f"INPUT folder: {INPUT_DIR}   -   two spectra needed, found: {found}")
@@ -2081,6 +2108,31 @@ class GammaGui:
         self._refresh_input_labels()
         self._save_settings()
 
+    def _zero_background_for(self, sample: str) -> Optional[str]:
+        """Single-spectrum runs (no background file in INPUT): a zero-count file
+        on the sample's energy axis - the engine's subtraction then yields the
+        sample itself, so manual/auto/interactive all work unchanged. The file
+        lives in the system temp folder (the repo stays clean) and is cached
+        per sample path."""
+        cache = getattr(self, "_zero_bg_cache", None)
+        if cache and cache[0] == os.path.realpath(sample):
+            return cache[1]
+        try:
+            rows = self.engine.load_two_columns(sample, 0)
+            if not rows:
+                return None
+            import tempfile
+            path = os.path.join(tempfile.gettempdir(),
+                                "gamma_ninja_zero_background.csv")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("Energy,Counts\n")
+                for e, _c in rows:
+                    fh.write(f"{e!r},0\n")
+            self._zero_bg_cache = (os.path.realpath(sample), path)
+            return path
+        except BaseException:
+            return None
+
     def _input_candidates(self) -> List[str]:
         """All .csv files in INPUT that could be a spectrum (net.csv / roi.csv are output)."""
         fn = getattr(self.engine, "input_candidates", None)
@@ -2125,7 +2177,11 @@ class GammaGui:
                      auto_mode: bool = False) -> Optional[List[str]]:
         # The two spectra are passed explicitly, so the window decides which file
         # is the sample and which is the background (see _input_pair / 'Swap roles').
-        argv: List[str] = [f"INPUT/{os.path.basename(sample)}", f"INPUT/{os.path.basename(background)}"]
+        argv: List[str] = [f"INPUT/{os.path.basename(sample)}"]
+        # the single-spectrum mode passes a zero-background file from the temp
+        # folder - absolute paths go through unchanged
+        argv.append(background if os.path.isabs(background)
+                    else f"INPUT/{os.path.basename(background)}")
         if auto_mode:
             # Auto mode: the engine gets no selection at all - it reads the peak
             # list, ranks the candidates and we keep the suggestions in the panel.
@@ -2188,15 +2244,25 @@ class GammaGui:
                                 "Please wait until the current run has finished.")
             return
         sample, background, _source = self._input_pair()
-        if not sample or not background:
+        if not sample:
+            found = ", ".join(os.path.basename(p) for p in self._input_candidates()) or "no CSV file"
             messagebox.showerror(
                 "Missing files",
-                "INPUT needs the sample spectrum and the background spectrum.\n"
-                "Any two .csv files work - the one with more total counts is the "
-                "sample.\n\n"
-                f"Folder: {INPUT_DIR}")
+                "INPUT needs the sample spectrum.\n"
+                "Any .csv file works; a background spectrum is recommended "
+                "(see the red warning).\n\n"
+                f"Folder: {INPUT_DIR}\nFound: {found}")
             self.open_input_dir()
             return
+        if not background:
+            # single-spectrum mode: net = sample, see _zero_background_for
+            background = self._zero_background_for(sample) or ""
+            if not background:
+                messagebox.showerror(
+                    "Missing files",
+                    f"The sample '{os.path.basename(sample)}' could not be read - "
+                    "no zero background could be built.")
+                return
         self.status_var.set("Interactive mode: preparing the net spectrum ...")
         self.interactive_button.configure(state="disabled")
         self._prepare_worker = threading.Thread(
@@ -2210,14 +2276,22 @@ class GammaGui:
         engine = self.engine
         try:
             s_rows = engine.load_two_columns(sample, 0)
-            b_rows = engine.load_two_columns(background, 0)
-            n = min(len(s_rows), len(b_rows))
+            if background:
+                b_rows = engine.load_two_columns(background, 0)
+            else:
+                b_rows = []
+            n = min(len(s_rows), len(b_rows)) if b_rows else len(s_rows)
             energies = [float(s_rows[i][0]) for i in range(n)]
-            # the clip checkbox (section 1) drives this window too
+            # the clip checkbox (section 1) drives this window too; in
+            # single-spectrum mode the sample IS the net spectrum
             clip = bool(self.clip_neg_var.get())
-            nets = [(max(0.0, float(s_rows[i][1]) - float(b_rows[i][1]))
-                     if clip else float(s_rows[i][1]) - float(b_rows[i][1]))
-                    for i in range(n)]
+            if b_rows:
+                nets = [(max(0.0, float(s_rows[i][1]) - float(b_rows[i][1]))
+                         if clip else float(s_rows[i][1]) - float(b_rows[i][1]))
+                        for i in range(n)]
+            else:
+                nets = [(max(0.0, float(s_rows[i][1])) if clip
+                         else float(s_rows[i][1])) for i in range(n)]
             energies, nets = engine._sorted_series(energies, nets)
             if not energies:
                 raise ValueError("the spectra hold no data")
@@ -2272,16 +2346,25 @@ class GammaGui:
             messagebox.showinfo("Already running", "Please wait until the current run has finished.")
             return
         sample, background, source = self._input_pair()
-        if not sample or not background:
+        if not sample:
             found = ", ".join(os.path.basename(p) for p in self._input_candidates()) or "no CSV file"
             messagebox.showerror(
                 "Missing files",
-                "INPUT needs the sample spectrum and the background spectrum.\n"
-                "Any file names work as long as there are exactly two .csv files - "
-                "with more files in INPUT, name them sample.csv and background.csv.\n\n"
+                "INPUT needs the sample spectrum.\n"
+                "Any .csv file works; a background spectrum is recommended "
+                "(see the red warning).\n\n"
                 f"Folder: {INPUT_DIR}\nFound: {found}")
             self.open_input_dir()
             return
+        if not background:
+            # single-spectrum mode: net = sample via a zero-background file
+            background = self._zero_background_for(sample) or ""
+            if not background:
+                messagebox.showerror(
+                    "Missing files",
+                    f"The sample '{os.path.basename(sample)}' could not be read - "
+                    "no zero background could be built.")
+                return
         if not self.ranges:
             messagebox.showwarning("No plot range", "Please add at least one plot range.")
             return
@@ -3214,6 +3297,7 @@ class InteractiveModeWindow:
         self.log_y = False          # V0.23: symlog y-axis checkbox
         self.y0 = 0.0
         self.y1 = 1.0
+        self._ytop = 1.0          # visible max counts (set by _y_bounds)
         self.x0 = self.energies[0] if self.energies else 0.0
         self.x1 = self.energies[-1] if self.energies else 1.0
         self.ibox: Optional[tk.Frame] = None      # V0.23.3: embedded panel
@@ -3236,9 +3320,20 @@ class InteractiveModeWindow:
         self.log_y_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(bar, text="Log y-axis", variable=self.log_y_var,
                         command=self._toggle_log_y).pack(side="left", padx=(8, 0))
-        self.fs_var = tk.BooleanVar(value=True)   # V0.23: starts full screen
+        self.fs_var = tk.BooleanVar(value=False)  # normal window at start; checkbox enables full screen
         ttk.Checkbutton(bar, text="Full screen", variable=self.fs_var,
                         command=self._apply_fullscreen).pack(side="left", padx=(8, 0))
+        # smoothing of the displayed curve - the same list as section 4, but
+        # the choice lives HERE; section 4 only serves the other modes
+        ttk.Label(bar, text="Smooth").pack(side="left", padx=(8, 0))
+        self.smooth_var_ib = tk.StringVar(value=str(DEFAULT_SMOOTH))
+        self._smooth_combo = ttk.Combobox(
+            bar, textvariable=self.smooth_var_ib,
+            values=["none"] + [str(c) for c in SMOOTH_CHOICES],
+            state="readonly", width=6)
+        self._smooth_combo.pack(side="left", padx=(2, 0))
+        self._smooth_combo.bind("<<ComboboxSelected>>",
+                                lambda e: self._apply_smooth())
         ttk.Button(bar, text="To PDF report",
                    command=self._to_pdf).pack(side="left", padx=(8, 0))
         ttk.Label(
@@ -3253,7 +3348,7 @@ class InteractiveModeWindow:
         self.canvas.bind("<Motion>", self._on_motion)
         self.canvas.bind("<Leave>", self._on_leave)
         self.canvas.bind("<Button-1>", self._on_click)
-        self._apply_fullscreen()   # V0.23: start maximised/full screen
+        self._apply_fullscreen()   # starts as a normal (2/3-of-screen) window; full screen only via the checkbox
         for btn in ("<ButtonPress-2>", "<ButtonPress-3>"):
             self.canvas.bind(btn, self._pan_press)
         for btn in ("<B2-Motion>", "<B3-Motion>"):
@@ -3276,14 +3371,19 @@ class InteractiveModeWindow:
             # legend stays meaningful
             return {"bg": "#000000", "fg": "#00ff66", "grid": "#005522",
                     "line": "#00ff66", "dim": "#00aa44", "na": "#f59e0b",
-                    "cal": "#22c55e", "chain": "#38bdf8", "box": "#000000"}
+                    "cal": "#22c55e", "chain": "#38bdf8", "box": "#000000",
+                    # faint background grid, hue of the spectrum line;
+                    # "micro" = the 10x finer subdivision inside a cell
+                    "faint": "#0b3a22", "micro": "#062b17"}
         if bool(self.gui.dark_var.get()):
             return {"bg": "#101010", "fg": "#e8e8e8", "grid": "#3a3a3a",
                     "line": "#7dd3fc", "dim": "#6b7280", "na": "#f59e0b",
-                    "cal": "#22c55e", "chain": "#38bdf8", "box": "#1d1d1d"}
+                    "cal": "#22c55e", "chain": "#38bdf8", "box": "#1d1d1d",
+                    "faint": "#1c3844", "micro": "#142b34"}
         return {"bg": "#ffffff", "fg": "#111111", "grid": "#cccccc",
                 "line": "#0369a1", "dim": "#9ca3af", "na": "#b45309",
-                "cal": "#15803d", "chain": "#0284c7", "box": "#f4f4f4"}
+                "cal": "#15803d", "chain": "#0284c7", "box": "#f4f4f4",
+                "faint": "#d9e7f4", "micro": "#eaf3fb"}
 
     # --- axis / view ------------------------------------------------------
 
@@ -3395,9 +3495,20 @@ class InteractiveModeWindow:
         self.manual_y = False     # bounds recomputed in the new space
         self.redraw()
 
+    def _apply_smooth(self) -> None:
+        """Re-smooth the DISPLAYED curve (same choices as section 4). Marks
+        and stats keep the raw net numbers; the peak inventory stays on its
+        fixed census window - only the picture follows the choice."""
+        try:
+            w = int(float(self.smooth_var_ib.get()))
+        except ValueError:
+            w = 0
+        self.disp = self.engine.smooth_counts(self.nets, w)
+        self.redraw()
+
     def _apply_fullscreen(self) -> None:
-        """V0.23: the plot needs space - the window starts full screen and the
-        checkbox toggles it (Win11: -fullscreen; fallback: zoomed)."""
+        """The window starts as a normal window; the checkbox toggles full
+        screen (Win11: -fullscreen; fallback: zoomed)."""
         on = bool(getattr(self, "fs_var", tk.BooleanVar(value=False)).get())
         try:
             self.top.attributes("-fullscreen", on)
@@ -3420,16 +3531,47 @@ class InteractiveModeWindow:
         if getattr(self, "canvas", None) is not None:
             self.redraw()
 
+    # --- background grid helpers (white room) -------------------------------
+
+    @staticmethod
+    def _nice_step(raw: float) -> float:
+        """1-2-5 ladder around raw - the 'nice' step for the energy grid, so
+        the vertical lines land on round keV values at every zoom level."""
+        if raw <= 0 or not math.isfinite(raw):
+            return 1.0
+        mag = 10.0 ** math.floor(math.log10(raw))
+        for m in (1.0, 2.0, 5.0, 10.0):
+            if mag * m >= raw:
+                return mag * m
+        return mag * 10.0
+
+    def _y_grid_step(self, top: float) -> float:
+        """Horizontal grid step in counts, the agreed ladder: <=100 -> 10,
+        100-500 -> 100, 500-1000 -> 200; above 1000 the same pattern keeps
+        going (500, 1000, 2000, 5000), then a 1-2-5 step of top/5."""
+        for lim, step in ((100.0, 10.0), (500.0, 100.0), (1000.0, 200.0),
+                          (2000.0, 500.0), (5000.0, 1000.0),
+                          (10000.0, 2000.0), (20000.0, 5000.0)):
+            if top <= lim:
+                return step
+        return self._nice_step(top / 5.0)
+
     def _y_bounds(self) -> Tuple[float, float]:
-        if self.manual_y:
-            return self.y0, self.y1
         lo, hi = self.x0, self.x1
         top = 1.0
         for e, v in zip(self.corrected, self.disp):
             if lo <= e <= hi and v > top:
                 top = v
+        self._ytop = top
+        if self.manual_y:
+            return self.y0, self.y1
         if self.log_y:
-            return 0.0, max(1.0, self._ysym(top)) * 1.02
+            # headroom above the strongest signal: the old *1.02 acted on the
+            # whole transformed value (which already carries the log offset),
+            # so the curve nearly touched the plot top - an additive buffer
+            # in view space instead (>= 0.35, ~12 % of the value)
+            hi = max(1.0, self._ysym(top))
+            return 0.0, hi + max(0.35, 0.12 * hi)
         return 0.0, top * 1.08
 
     def _fmt_y(self, v: float) -> str:
@@ -3499,25 +3641,51 @@ class InteractiveModeWindow:
 
         self._X, self._Y = X, Y
         c.create_rectangle(ml, mt, W - mr, H - mb, outline=pal["grid"])
-        for k in range(7):
-            e = x0 + sx * k / 6.0
-            px = X(e)
-            c.create_line(px, H - mb, px, H - mb + 4, fill=pal["fg"])
-            c.create_text(px, H - mb + 14, text=f"{e:.0f}", fill=pal["fg"],
-                          font=("Helvetica", 8))
-        if self.log_y:
-            # decade ticks (1, 10, 100, ...) inside the transformed bounds
-            for k in range(8):
-                v = 10.0 ** k
-                if y0 <= self._ysym(v) <= y1:
-                    c.create_text(ml - 6, Y(v), text=self._fmt_y(v),
-                                  fill=pal["fg"], font=("Helvetica", 8),
-                                  anchor="e")
-        else:
-            for k in range(5):
-                v = y0 + sy * k / 4.0
-                c.create_text(ml - 6, Y(v), text=self._fmt_y(v), fill=pal["fg"],
+
+        # faint background grid (white room): nice steps that follow pan and
+        # zoom. Horizontal: the counts ladder from the visible maximum
+        # (<=100 -> 10er, 100-500 -> 100er, 500-1000 -> 200er, ...); vertical:
+        # a 1-2-5 step of the visible energy span. In the log view the lines
+        # sit at their symlog-transformed positions. Axis labels ride on the
+        # same steps, so label and grid line always match.
+        step_y = self._y_grid_step(self._ytop)
+        micro_y = step_y / 10.0
+        k = 1
+        while True:
+            v = k * micro_y
+            tv = self._ysym(v) if self.log_y else v
+            if tv > y1 or v > self._ytop * 10.0:
+                break
+            py = Y(v)
+            if k % 10:
+                # micro subdivision inside a major cell - even fainter
+                c.create_line(ml, py, W - mr, py, fill=pal["micro"])
+            else:
+                c.create_line(ml, py, W - mr, py, fill=pal["faint"])
+                c.create_text(ml - 6, py, text=self._fmt_y(v), fill=pal["fg"],
                               font=("Helvetica", 8), anchor="e")
+            k += 1
+        c.create_text(ml - 6, Y(0.0), text="0", fill=pal["fg"],
+                      font=("Helvetica", 8), anchor="e")
+        step_x = self._nice_step(sx / 7.0)
+        if step_x >= 1.0:
+            fmt_x = lambda e: f"{e:.0f}"
+        elif step_x >= 0.1:
+            fmt_x = lambda e: f"{e:.1f}"
+        else:
+            fmt_x = lambda e: f"{e:.2f}"
+        micro_x = step_x / 10.0
+        k = math.ceil(x0 / micro_x)
+        while k * micro_x <= x1:
+            px = X(k * micro_x)
+            if k % 10:
+                c.create_line(px, mt, px, H - mb, fill=pal["micro"])
+            else:
+                c.create_line(px, mt, px, H - mb, fill=pal["faint"])
+                c.create_line(px, H - mb, px, H - mb + 4, fill=pal["fg"])
+                c.create_text(px, H - mb + 14, text=fmt_x(k * micro_x),
+                              fill=pal["fg"], font=("Helvetica", 8))
+            k += 1
         c.create_text(W // 2, H - 10, text="Energy [keV]", fill=pal["fg"],
                       font=("Helvetica", 9))
 
@@ -3552,10 +3720,14 @@ class InteractiveModeWindow:
             if not (x0 <= cx <= x1):
                 continue
             y_at = self._value_at(cx)
-            if not (y0 <= y_at <= y1):
+            # the bounds live in the view space (symlog when log_y is on), so
+            # the mark value has to go through the same transform first -
+            # otherwise every mark above ~5 counts is culled in the log view
+            y_at_view = self._ysym(y_at) if self.log_y else y_at
+            if not (y0 <= y_at_view <= y1):
                 continue          # outside the current view: not drawn
             px = X(cx)
-            py = Y(y_at)
+            py = Y(y_at)          # Y() applies the transform itself
             it_dot = c.create_oval(px - 4, py - 4, px + 4, py + 4,
                                    outline=pal["na"], fill=pal["na"])
             self._mark_items[it_dot] = m
@@ -3693,13 +3865,13 @@ class InteractiveModeWindow:
             # the WHOLE chain, line by line: ✓ where a peak stands, – where
             # the line has no peak in this spectrum (U238_weak shows only a
             # few, the box now names them all)
-            st = entry[4] if len(entry) > 4 else []
-            if st:
-                txt += " · lines " + " ".join(
-                    f"{float(le):.0f}{'✓' if na else '–'}" for le, na in st)
-            self._temp_chain_text = txt
+            # the line list stays structured - the hover box renders it as
+            # wrapped lines with BOLD check marks
+            self._temp_chain_head = txt
+            self._temp_chain_st = entry[4] if len(entry) > 4 else []
         else:
-            self._temp_chain_text = ""
+            self._temp_chain_head = ""
+            self._temp_chain_st = []
         if new != self.temp_chain:
             self.temp_chain = new
             self.redraw()
@@ -3812,12 +3984,27 @@ class InteractiveModeWindow:
         self.ibox = tk.Frame(self.top, bg=pal["box"],
                              highlightthickness=1,
                              highlightbackground=pal["grid"])
-        self._ib_labels = []
-        for _ in range(12):
-            lbl = tk.Label(self.ibox, anchor="w", bg=pal["box"],
-                           fg=pal["fg"], font=("Helvetica", 9), justify="left")
-            lbl.pack(fill="x", padx=6)
-            self._ib_labels.append(lbl)
+        # one Text widget instead of fixed Labels: it wraps long lines (the
+        # chain line list no longer blows the box width up) and grows with
+        # the content; tags give the chain its colour and the check marks
+        # their BOLD face
+        # NB: the Text widget takes SCALAR padx/pady (a tuple like (2, 2)
+        # raises "bad screen distance" and would kill the whole hover box).
+        # height=1 at start: a Text reserves its -height lines (default 24!)
+        # even with less content - that empty block was the unused vertical
+        # space; _update_infobox shrinks it to the rendered lines.
+        self._ib_text = tk.Text(self.ibox, bg=pal["box"], fg=pal["fg"],
+                                font=("Helvetica", 9), wrap="word",
+                                width=58, relief="flat", padx=4, pady=1,
+                                highlightthickness=0, height=1)
+        self._ib_text.pack(fill="x", padx=6, pady=1)
+        self._ib_text.tag_configure("base", foreground=pal["fg"])
+        self._ib_text.tag_configure("chain", foreground=pal["chain"])
+        self._ib_text.tag_configure("pos", foreground=pal["fg"],
+                                    font=("Helvetica", 9, "bold"))
+        self._ib_text.tag_configure(
+            "chk", foreground=pal["chain"], font=("Helvetica", 9, "bold"))
+        self._ib_text.configure(state="disabled")
         # The hover box lies over the plot: its widgets must not swallow the
         # clicks/motions that belong to the plot underneath (e.g. editing a
         # mark under the box) - forward them to the canvas logic
@@ -3833,13 +4020,20 @@ class InteractiveModeWindow:
                 pass
 
     @staticmethod
-    def _cand_text(cnd: Dict[str, object], indent: str = "  ") -> str:
+    def _cand_text(cnd: Dict[str, object], indent: str = "  ",
+                   show_delta: bool = True) -> str:
         """One candidate row; a chain member is named as such (V0.23:
-        Pb212 in a Th232 spectrum shows its chain)."""
-        tag = f"  [{cnd['chain']}]" if cnd.get("chain") else ""
-        return (f"{indent}{cnd['label']}  {float(cnd['line']):.1f} keV  "
-                f"score {float(cnd['score']):.0f}  "
-                f"(d{float(cnd['delta']):+.1f}){tag}")
+        Pb212 in a Th232 spectrum shows its chain). The listbox drops the
+        (d...) delta - the compact rows keep the panel narrow; the hover box
+        still shows it."""
+        parts = [f"{indent}{cnd['label']}",
+                 f"{float(cnd['line']):.1f} keV",
+                 f"score {float(cnd['score']):.0f}"]
+        if show_delta:
+            parts.append(f"(d{float(cnd['delta']):+.1f})")
+        if cnd.get("chain"):
+            parts.append(f"[{cnd['chain']}]")
+        return "  ".join(parts)
 
     @classmethod
     def _cand_line(cls, cnd: Dict[str, object]) -> str:
@@ -3894,31 +4088,52 @@ class InteractiveModeWindow:
             # both with their score - the user picks either. After a linear or
             # polynomial fit only the plain list of the calibrated axis.
             offset_only = bool(self.fit) and int(self.fit.get("degree", 0)) == 0
-            lines: List[str] = []
+            lines: List[List[Tuple[str, str]]] = []
             if offset_only:
                 raw_e = self.engine.interactive_invert_fit(
                     self.fit, e, self.energies[0], self.energies[-1])
-                lines.append(f"{e:.1f} keV (calibrated)   [raw {raw_e:.1f}]")
-                lines.append("raw axis:")
+                lines.append([(f"{e:.1f} keV", "pos"),
+                              (f" (calibrated)   [raw {raw_e:.1f}]",
+                               "base")])
+                lines.append([("raw axis:", "base")])
                 cands = self.engine.interactive_candidates_at(
                     raw_e, self.model, 3)
-                lines += [self._cand_line(c) for c in cands] or ["  -"]
-                lines.append("offset axis:")
+                lines += [[(self._cand_line(c), "base")] for c in cands] \
+                    or [[("  -", "base")]]
+                lines.append([("offset axis:", "base")])
                 cands = self.engine.interactive_candidates_at(
                     e, self.model, 3)
-                lines += [self._cand_line(c) for c in cands] or ["  -"]
+                lines += [[(self._cand_line(c), "base")] for c in cands] \
+                    or [[("  -", "base")]]
             else:
-                lines.append(f"{e:.1f} keV")
+                lines.append([(f"{e:.1f} keV", "pos")])   # position in BOLD
                 cands = self.engine.interactive_candidates_at(e, self.model, 6)
-                lines += [self._cand_line(c) for c in cands]
+                lines += [[(self._cand_line(c), "base")] for c in cands]
                 if not cands:
-                    lines.append("no line in the match window")
-            txt = getattr(self, "_temp_chain_text", "")
-            if txt:
-                lines.append(txt)
-            for lbl, text in zip(self._ib_labels, lines + [""] * 8):
-                lbl.configure(text=text, fg=(pal["chain"] if text == txt and txt
-                                             else pal["fg"]))
+                    lines.append([("no line in the match window", "base")])
+            head = getattr(self, "_temp_chain_head", "")
+            st = getattr(self, "_temp_chain_st", [])
+            if head:
+                lines.append([(head, "chain")])
+            if st:
+                seg = [(" · lines ", "chain")]
+                for i2, (le, na) in enumerate(st):
+                    if i2:
+                        seg.append(("  ", "chain"))
+                    seg.append((f"{float(le):.0f}", "chain"))
+                    # the tick where a peak stands is BOLD, the dash stays plain
+                    seg.append(("✓" if na else "–",
+                                "chk" if na else "chain"))
+                lines.append(seg)
+            t = self._ib_text
+            t.configure(state="normal")
+            t.delete("1.0", "end")
+            for n2, line in enumerate(lines):
+                for s, tag in line:
+                    t.insert("end", s, tag)
+                if n2 < len(lines) - 1:   # no trailing blank line
+                    t.insert("end", "\n")
+            t.configure(state="disabled")
             self.ibox.update_idletasks()
             w = self.ibox.winfo_reqwidth()
             h = self.ibox.winfo_reqheight()
@@ -3939,6 +4154,26 @@ class InteractiveModeWindow:
             self.ibox.place(x=px, y=py)
             self.ibox.lift()
             self.ibox.update_idletasks()   # flush right away (see panel note)
+            # second pass - the box hugs the text: now that it is laid out at
+            # its real width, "displaylines" counts the visual lines AFTER
+            # wrapping correctly (unlaid-out it wraps at ~0 width and would
+            # report a huge count). Shrink to exactly those lines and place
+            # once more at the hugged size - no empty block below the text.
+            try:
+                res = t.count("1.0", "end", "displaylines")
+                vals = res if isinstance(res, (tuple, list)) else (res,)
+                nums = [x for x in vals if isinstance(x, (int, float))]
+                n = int(nums[0]) if nums else len(lines)
+            except tk.TclError:
+                n = len(lines)
+            t.configure(height=max(1, n))
+            self.ibox.update_idletasks()
+            h = self.ibox.winfo_reqheight()
+            py = cy - h - 8
+            if py < 4:
+                py = min(cy + 20, max(4, th - h - 4))
+            self.ibox.place(x=px, y=py)
+            self.ibox.update_idletasks()
         except tk.TclError:
             pass
 
@@ -4050,7 +4285,7 @@ class InteractiveModeWindow:
             lb.pack(side="left", fill="both", expand=True)
             sb.pack(side="right", fill="y")
             for cnd in cands:
-                lb.insert("end", self._cand_text(cnd, " "))
+                lb.insert("end", self._cand_text(cnd, " ", show_delta=False))
 
             def on_row(e) -> None:
                 idx = lb.nearest(e.y)
@@ -4112,10 +4347,14 @@ class InteractiveModeWindow:
         ttk.Button(ov_row, text="show lines", width=10,
                    command=show_override).pack(side="left", padx=(4, 0))
 
+        # two rows of three buttons (the old single row of six stretched the
+        # panel as wide as the spectrum): the right three sit under the left
         btn_row = ttk.Frame(box)
-        btn_row.pack(fill="x", padx=8, pady=(2, 6))
-        cal_btn = ttk.Button(btn_row, text="calibrate", width=10,
-                             state="disabled")
+        btn_row.pack(fill="x", padx=8, pady=(2, 0))
+        # no forced button widths: they size to their text, the panel stays
+        # as narrow as the longest row needs (the fixed 22-char columns of
+        # the first attempt made it as wide as before)
+        cal_btn = ttk.Button(btn_row, text="calibrate", state="disabled")
         cal_btn.pack(side="left")
         # V0.23 chain auto-mode: only enabled once a chain member was picked
         chain_btn = ttk.Button(btn_row, text="chain auto + calibrate",
@@ -4125,6 +4364,8 @@ class InteractiveModeWindow:
         chain_nc_btn = ttk.Button(btn_row, text="chain auto (no calib)",
                                   state="disabled")
         chain_nc_btn.pack(side="left", padx=(6, 0))
+        btn_row2 = ttk.Frame(box)
+        btn_row2.pack(fill="x", padx=8, pady=(4, 6))
 
         def do_calibrate() -> None:
             m["calibrate"] = True
@@ -4142,8 +4383,8 @@ class InteractiveModeWindow:
         cal_btn.configure(command=do_calibrate)
         chain_btn.configure(command=do_chain_auto)
         chain_nc_btn.configure(command=do_chain_auto_nocal)
-        ttk.Button(btn_row, text="keep NA / no selection", width=20,
-                   command=close_panel).pack(side="left", padx=(6, 0))
+        ttk.Button(btn_row2, text="keep NA / no selection",
+                   command=close_panel).pack(side="left")
         # the candidate list is ALWAYS shown - also when editing an existing
         # mark, so a new nuclide can be re-assigned right away (the old code
         # restored the selection WITHOUT the list: the mask had nothing to
@@ -4161,9 +4402,9 @@ class InteractiveModeWindow:
             self._refit_from_anchors()
             close_panel()
 
-        ttk.Button(btn_row, text="delete mark", width=10,
+        ttk.Button(btn_row2, text="delete mark",
                    command=do_delete).pack(side="left", padx=(6, 0))
-        ttk.Button(btn_row, text="Done", width=6,
+        ttk.Button(btn_row2, text="Done",
                    command=close_panel).pack(side="left", padx=(6, 0))
         refresh_head()
         box.update_idletasks()
@@ -4193,7 +4434,9 @@ class InteractiveModeWindow:
     # --- end of session ------------------------------------------------------
 
     def _to_pdf(self) -> None:
-        smooth = str(self.gui.smooth_var.get())
+        # the report takes the WINDOW's smoothing (top bar), not section 4 -
+        # section 4 only serves the other modes
+        smooth = str(self.smooth_var_ib.get())
         smooth_w = 0
         try:
             smooth_w = 0 if smooth.strip().lower() in ("", "none") else int(float(smooth))
@@ -4234,12 +4477,7 @@ class InteractiveModeWindow:
         self.gui._start_interactive_pdf(path)
 
     def _on_close(self) -> None:
-        if self.marks or self.fit:
-            if not messagebox.askyesno(
-                    "Cancel interactive mode?",
-                    "Discard all marks and the calibration?\n"
-                    "The PDF report is written only with 'To PDF report'."):
-                return
+        # closing with X is a deliberate cancel - no "are you sure?" dialog
         for w in (self.box, self.ibox):
             if w is not None:
                 try:
