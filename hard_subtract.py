@@ -3721,13 +3721,51 @@ def _pw_eval_arrays(xs: List[float], ys: List[float], x: float) -> float:
     return x
 
 
+def _calib_span(result: Dict[str, object]) -> Optional[Tuple[float, float]]:
+    """Roh-Energie-Spanne der Kalibrier-Anker (lo, hi) - die Region, in der
+    das Polynom gemessen ist. Quellen: interaktiver Fit (x_lo/x_hi),
+    Ketten-Fit (matched[].x) oder Einzelanker (anchors[].x). None = keine
+    Spanne bekannt (dann wird wie bisher global evaluiert)."""
+    lo = result.get("x_lo")
+    hi = result.get("x_hi")
+    if lo is not None and hi is not None:
+        return float(lo), float(hi)
+    xs: List[float] = []
+    for m in (result.get("matched") or []):
+        if m.get("x") is not None:
+            xs.append(float(m["x"]))
+    if not xs:
+        for a in (result.get("anchors") or []):
+            if a.get("x") is not None:
+                xs.append(float(a["x"]))
+    if len(xs) >= 2:
+        return min(xs), max(xs)
+    return None
+
+
 def _calib_eval(result: Dict[str, object], x: float) -> float:
     """Energieachse g(x) des gewaehlten Kalibriermodells: Polynom oder
-    stueckweise lineare Anker-Interpolation (result['pw'])."""
+    stueckweise lineare Anker-Interpolation (result['pw']).
+
+    Ausserhalb der Anker-Spanne ist das Polynom eine Hochrechnung: ein Kubik
+    aus wenigen Ankern kann die Achse weit ueber das gemessene Ende hinaus
+    aufblaeuen (Bug 11.12.2026: Spektrum im manuellen Modus "bis 5000 keV"
+    statt 3000 keV, Marker daneben). Ausserhalb der Spanne wird deshalb wie
+    im Interactive-Modus (interactive_apply_fit, Bugfix 10.12.2026) linear
+    mit der lokalen Steigung am Spann-Rand fortgesetzt."""
     pw = result.get("pw")
     if pw:
         return _pw_eval_arrays([float(v) for v in pw[0]], [float(v) for v in pw[1]], x)
-    return _poly_eval(result["coef"], x)
+    coef = result.get("coef")
+    x = float(x)
+    span = _calib_span(result)
+    if coef and span:
+        lo, hi = span
+        if x < lo:
+            return float(_poly_eval(coef, lo)) + float(_poly_deriv(coef, lo)) * (x - lo)
+        if x > hi:
+            return float(_poly_eval(coef, hi)) + float(_poly_deriv(coef, hi)) * (x - hi)
+    return _poly_eval(coef, x)
 
 
 def _calib_model_name(
@@ -5543,6 +5581,10 @@ def _compact_line_label(s: object) -> str:
 # schwarzer Grund, weisse Schrift, hellgruene Spektralkurve. Wirkt auf PDF-
 # Seiten, PNG-Plots, Uebersichts-Sheet und Report-Seiten.
 PLOT_MODE: str = "light"
+# Matrix-Stimmung (CLI --matrix): PLOT_MODE bleibt "dark", aber die Gruen-
+# farben weichen ab. Das filigrane Hintergrundgitter waehlt seine Toene
+# hierueber (siehe grid_palette) - wie im Interactive-Fenster.
+MATRIX_OUTPUT: bool = False
 
 PLOT_DARK_COLORS: Dict[str, str] = {
     "#1f77b4": "#90ee90",      # Spektralkurve -> hellgruen
@@ -5588,8 +5630,9 @@ def plot_color(lit: str) -> str:
 def apply_light_plot_mode() -> None:
     """Zuruck zur hellen Ausgabe. Wichtig, wenn das Programm mehrfach in einem
     Prozess laeuft (GUI): ohne diesen Zweig blieb ein frueherer Dark-Lauf stehen."""
-    global PLOT_MODE
+    global PLOT_MODE, MATRIX_OUTPUT
     PLOT_MODE = "light"
+    MATRIX_OUTPUT = False
     if not HAS_MATPLOTLIB:
         return
     import matplotlib as mpl
@@ -5599,8 +5642,9 @@ def apply_light_plot_mode() -> None:
 def apply_dark_plot_mode() -> None:
     """Schaltet die Plot-Ausgabe auf dunkel: schwarzer Hintergrund, weisse
     Schrift, hellgruene Kurve, dunkle Gitternetzlinien, dunkle Legende."""
-    global PLOT_MODE
+    global PLOT_MODE, MATRIX_OUTPUT
     PLOT_MODE = "dark"
+    MATRIX_OUTPUT = False
     if not HAS_MATPLOTLIB:
         return
     import matplotlib as mpl
@@ -5626,8 +5670,9 @@ def apply_matrix_plot_mode() -> None:
     scheme pages and seals keep their dark geometry; only the colours change.
     Functional colours (nuclide/chain marks) are chosen by the drawing code
     and stay as in dark mode - the legends keep their meaning."""
-    global PLOT_MODE
+    global PLOT_MODE, MATRIX_OUTPUT
     PLOT_MODE = "dark"
+    MATRIX_OUTPUT = True
     if not HAS_MATPLOTLIB:
         return
     import matplotlib as mpl
@@ -5648,16 +5693,96 @@ def apply_matrix_plot_mode() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Logarithmische y-Achse (optionale Zusatz-Ansichten, --log-plot)
+# Filigranes Hintergrundgitter (V0.24) - wie im Interactive-Fenster
 # ---------------------------------------------------------------------------
-# "symlog" statt "log": die Netto-Serie hat Nullen (und bei --clip none auch
-# negative Werte). Eine reine log-Achse kann die nicht darstellen - symlog
-# laesst einen schmalen linearen Bereich um die Null, der Rest laeuft
-# logarithmisch.
-LOG_BASE = 10.0
-LOG_LINTHRESH = 1.0     # linearer Bereich -1..+1 Counts um die Null
-LOG_LINSCALE = 0.5      # wie viele Dezimalstellen dieser lineare Bereich belegt
-LOG_TITLE_SUFFIX = "[log scale]"
+# Zweistufig: Hauptlinien ("faint") + 10x feinere Unterteilung ("micro").
+# Die Schritt-Logik (1-2-5-Leiter fuer die Energie, Counts-Leiter fuer die
+# y-Achse) ist die vom Interactive-Fenster uebernommene. Im PDF-Backend sind
+# alle Linien Vektorgrafik - beim Zoom schaerfer als am Bildschirm.
+
+GRID_MICRO_PITCH_PT = 12.0     # Seitenraster: Abstand der Mikro-Linien in pt
+GRID_MAJOR_PITCH_PT = 120.0    # Seitenraster: Abstand der Hauptlinien in pt
+
+
+def grid_palette() -> Tuple[str, str]:
+    """(faint, micro) der aktuellen Ausgabestimmung - die Toene des
+    Interactive-Fensters (light / dark / matrix)."""
+    if MATRIX_OUTPUT:
+        return "#0b3a22", "#062b17"
+    if PLOT_MODE == "dark":
+        return "#1c3844", "#142b34"
+    return "#d9e7f4", "#eaf3fb"
+
+
+def _nice_step_grid(raw: float) -> float:
+    """1-2-5-Leiter um raw (wie im Interactive-Fenster)."""
+    if raw <= 0 or not math.isfinite(raw):
+        return 1.0
+    mag = 10.0 ** math.floor(math.log10(raw))
+    for m in (1.0, 2.0, 5.0, 10.0):
+        if mag * m >= raw:
+            return mag * m
+    return mag * 10.0
+
+
+def _y_grid_step_grid(top: float) -> float:
+    """Counts-Leiter der horizontalen Schritte (wie im Interactive-Fenster):
+    <=100 -> 10, 100-500 -> 100, 500-1000 -> 200, ...; darueber 1-2-5 von
+    top/5."""
+    for lim, step in ((100.0, 10.0), (500.0, 100.0), (1000.0, 200.0),
+                      (2000.0, 500.0), (5000.0, 1000.0),
+                      (10000.0, 2000.0), (20000.0, 5000.0)):
+        if top <= lim:
+            return step
+    return _nice_step_grid(top / 5.0)
+
+
+def draw_faint_grid(ax, y_top: float, log_on: bool = False) -> None:
+    """Zweistufiges Hintergrundgitter einer Spektrum-Achse (Data-Koordinaten).
+    Vertikal: 1-2-5-Schritt der sichtbaren Energiespanne, Mikro = Schritt/10.
+    Horizontal: Counts-Leiter vom sichtbaren Maximum; die symlog-Ansicht
+    platziert dieselben Werte von selbst logarithmisch. Liegt unter allen
+    Ueberlagerungen (zorder 0.4)."""
+    from matplotlib.collections import LineCollection
+    faint, micro = grid_palette()
+    # alpha-Zaehmung: die Linien bleiben hinter Kurve und Labels (wie das
+    # zaghaft-interactive-Gitter am Bildschirm).
+    def _rgba(hexcol: str, alpha: float):
+        r = int(hexcol[1:3], 16) / 255.0
+        g = int(hexcol[3:5], 16) / 255.0
+        b = int(hexcol[5:7], 16) / 255.0
+        return (r, g, b, alpha)
+    x0, x1 = ax.get_xlim()
+    y0, y1 = ax.get_ylim()
+    segs: List[List[Tuple[float, float]]] = []
+    cols: List = []
+    lws: List[float] = []
+    step_x = _nice_step_grid((x1 - x0) / 7.0)
+    micro_x = step_x / 10.0
+    k = int(math.ceil(x0 / micro_x))
+    while k * micro_x <= x1:
+        xv = k * micro_x
+        major = (k % 10 == 0)
+        segs.append([(xv, y0), (xv, y1)])
+        cols.append(_rgba(faint, 0.85) if major else _rgba(micro, 0.55))
+        lws.append(0.6 if major else 0.35)
+        k += 1
+    top = max(1.0, float(y_top))
+    step_y = _y_grid_step_grid(top)
+    micro_y = step_y / 10.0
+    k = 1
+    while True:
+        yv = k * micro_y
+        if yv > y1 or yv > top * 10.0:
+            break
+        major = (k % 10 == 0)
+        segs.append([(x0, yv), (x1, yv)])
+        cols.append(_rgba(faint, 0.85) if major else _rgba(micro, 0.55))
+        lws.append(0.6 if major else 0.35)
+        k += 1
+    if segs:
+        ax.add_collection(LineCollection(segs, colors=cols, linewidths=lws,
+                                         zorder=0.4, clip_on=True))
 
 
 def _symlog_fwd(v: float, linthresh: float, linscale: float) -> float:
@@ -5668,6 +5793,19 @@ def _symlog_fwd(v: float, linthresh: float, linscale: float) -> float:
     else:
         w = av * linscale / linthresh
     return w if v >= 0 else -w
+
+
+# ---------------------------------------------------------------------------
+# Logarithmische y-Achse (optionale Zusatz-Ansichten, --log-plot)
+# ---------------------------------------------------------------------------
+# "symlog" statt "log": die Netto-Serie hat Nullen (und bei --clip none auch
+# negative Werte). Eine reine log-Achse kann die nicht darstellen - symlog
+# laesst einen schmalen linearen Bereich um die Null, der Rest laeuft
+# logarithmisch.
+LOG_BASE = 10.0
+LOG_LINTHRESH = 1.0     # linearer Bereich -1..+1 Counts um die Null
+LOG_LINSCALE = 0.5      # wie viele Dezimalstellen dieser lineare Bereich belegt
+LOG_TITLE_SUFFIX = "[log scale]"
 
 
 def _symlog_inv(t: float, linthresh: float, linscale: float) -> float:
@@ -6340,7 +6478,25 @@ def save_matplotlib_plot(
     ax.set_ylabel(ylabel)
     ax.set_xlabel(xlabel if not has_table else "")
     ax.set_ylim(miny, plot_hi)
-    ax.grid(alpha=0.25)
+    # Filigranes Hintergrundgitter wie im Interactive-Fenster (zweistufig,
+    # Themenfarben); das matplotlib-Default-Gitter bleibt aus.
+    draw_faint_grid(ax, plot_top, log_on=log_on)
+    ax.tick_params(labelsize=8.0, length=3.0)
+    if not log_on:
+        # Label = Gitterlinie (wie im Interactive-Fenster): die y-Ticks
+        # sitzen auf denselben Hauptlinien des Counts-Leiter-Gitters.
+        _step_y = _y_grid_step_grid(max(1.0, float(plot_top)))
+        _yticks = []
+        _v = 0.0
+        while _v <= plot_hi:
+            _yticks.append(_v)
+            _v += _step_y
+        ax.set_yticks(_yticks)
+    _spine_col = ("#005522" if MATRIX_OUTPUT
+                  else "#3a3a3a" if PLOT_MODE == "dark" else "#cccccc")
+    for _sp in ax.spines.values():
+        _sp.set_linewidth(0.7)
+        _sp.set_color(_spine_col)
 
     # Legende: Kurve, Amplituden-Balken, Overlay-Eintraege pro Zerfallsreihe
     # (+ Variante), Einzelnuklide und Erwartungslinien. Die Zeilen stehen
