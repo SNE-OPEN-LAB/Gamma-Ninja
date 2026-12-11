@@ -50,6 +50,7 @@ import sys
 import threading
 import time
 import traceback
+import webbrowser
 from typing import Any, Dict, List, Optional, Tuple
 
 import tkinter as tk
@@ -66,6 +67,8 @@ PREVIEW_DIR = os.path.join(HERE, "_preview")
 # ReadMe as plain text, opened inside the window (Help > ReadMe). It sits next
 # to the program so it travels with the project folder.
 README_PATH = os.path.join(ROOT, "README.txt")
+# The project's public repository - the Help button links to it for updates.
+GITHUB_URL = "https://github.com/SNE-OPEN-LAB/Gamma-Ninja"
 
 # Running version of the app, shown small in the bottom-right corner of the
 # window and in the ReadMe window. Every further change of the interface gets the
@@ -80,7 +83,7 @@ APP_VERSION_LABEL = f"V{APP_VERSION}"
 # unsharp mask: Tk shows an image one pixel per screen point, so on a Retina /
 # scaled display every preview pixel is enlarged again - a plain 1:1 export looks
 # soft and the small plot text turns pixelated.
-PREVIEW_DPI = 175
+PREVIEW_DPI = 220
 PREVIEW_SHARPEN_RADIUS = 1.3
 PREVIEW_SHARPEN_PERCENT = 85
 PREVIEW_SHARPEN_THRESHOLD = 2
@@ -96,7 +99,7 @@ PREVIEW_SHARPEN_THRESHOLD = 2
 PREVIEW_ZOOM_STEPS = ("Fit", "150 %", "200 %", "300 %")
 PREVIEW_ZOOM_FACTORS = {"Fit": 0.0, "150 %": 1.5, "200 %": 2.0, "300 %": 3.0}
 PREVIEW_ZOOM_1TO1 = 2.6
-PREVIEW_DPI_MAX = 320
+PREVIEW_DPI_MAX = 400
 PREVIEW_MAX_PIXEL_HEIGHT = 3200   # ceiling for very tall pages (report pages)
 # A Tk picture also decides how much space its widget asks for. If the preview
 # picture were as big as its field, the field would ask for a little more at
@@ -1160,9 +1163,9 @@ class GammaGui:
         # under section 1; only the output note stays here) ----------------
         self.output_note = ttk.Label(
             parent,
-            text="Output: OUTPUT/<date>_<nuclides>_<chain>.pdf, net.csv, roi.csv "
-                 "(Auto Detect: plus auto_detect.csv and its table pages; "
-                 "Interactive Mode: the date_interactive PDF of your marked signals)",
+            text="Output: OUTPUT/<date>_<mode>[_<nuclides>_<chain>].pdf, net.csv, roi.csv "
+                 "(mode = manual or auto; Auto Detect: plus auto_detect.csv and its table "
+                 "pages; Interactive Mode: the date_interactive PDF of your marked signals)",
             foreground="#666666")
         self.output_note.pack(anchor="w", padx=8, pady=(0, 8))
 
@@ -1173,6 +1176,12 @@ class GammaGui:
         # "Open PDF afterwards" (was on the old start row).
         out_row = ttk.Frame(parent)
         out_row.pack(fill="x", pady=(2, 0))
+        # Help button (top right): a small menu with the ReadMe and a link to the
+        # GitHub repository (updates). Clicking pops the menu under the button.
+        self.help_button = ttk.Button(out_row, text="Help", width=6,
+                                      command=lambda: None)
+        self.help_button.pack(side="right", padx=(0, 6))
+        self.help_button.bind("<Button-1>", self._open_help_menu)
         self.matrix_box = ttk.Checkbutton(
             out_row, text="Matrix mode (green on black)",
             variable=self.matrix_var, command=self._on_matrix_toggle)
@@ -2885,6 +2894,20 @@ class GammaGui:
         except Exception as exc:
             messagebox.showerror("Open failed", f"{exc}\n\n{target}")
 
+    def _open_help_menu(self, _event=None) -> None:
+        """Pop the small Help menu under the Help button: the ReadMe and the link
+        to the GitHub repository (updates)."""
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label="ReadMe (README.txt)", command=self._show_readme)
+        menu.add_separator()
+        menu.add_command(label="GitHub repository (updates)",
+                         command=lambda: webbrowser.open(GITHUB_URL))
+        x = self.help_button.winfo_rootx()
+        y = self.help_button.winfo_rooty() + self.help_button.winfo_height() + 2
+        try:
+            menu.tk_popup(x, y)      # grabs the pointer, releases itself on dismiss
+        except Exception:
+            menu.post(x, y)
 
     # --- ReadMe (README.txt from the project folder) -------------------------
 

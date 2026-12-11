@@ -6131,7 +6131,8 @@ def save_matplotlib_plot(
     fig, ax = plt.subplots(
         figsize=(max(6.0, width / 100.0), max(4.0, height / 100.0)), dpi=dpi,
     )
-    ax.plot(x, y, color=plot_color("#1f77b4"), linewidth=0.8, label="net")
+    # Die Spektrumlinie etwas zarter (dünner) gezeichnet, bleibt aber klar sichtbar.
+    ax.plot(x, y, color=plot_color("#1f77b4"), linewidth=0.6, label="net")
     minx = min(x)
     maxx = max(x)
     if maxx == minx:
@@ -7048,6 +7049,40 @@ def _format_foreign_verdict(
     return (f"      several lines speak for: {it[2]} [{it[3]}] - "
             f"{sup + 1} lines of this nuclide lie on peaks, "
             f"the next one of them {diff:.1f} keV beside the peak")
+
+
+def _foreign_best_suggestion_name(fp: Dict[str, object]) -> str:
+    """Der Nuclid-Name fuer das Plot-Label 'NA - <E> keV (Nuclid)'.
+
+    Bevorzugt wird der Kandidat, den auch die 'mehrere Linien'-Verdiktwaahl
+    wuerde (Beleg >= 2, hoechster Beleg zuerst, Gleichstand nach kleinerer
+    Energiedifferenz). Gibt es keinen, ist der Kandidat mit der geringsten
+    Energiedifferenz die Antwort. Leer, wenn es gar keinen Kandidaten gibt -
+    dann bleibt das Label einfach 'NA - <E> keV'."""
+    items = list(fp["cands"]) + list(fp.get("cands_bonus", []))
+    best: Optional[Tuple[int, float, str]] = None
+    for it in items:
+        sup = int(it[4])
+        if sup < 2:
+            continue
+        key = (-sup, float(it[0]))
+        if best is None or key < (-best[0], best[1]):
+            best = (sup, float(it[0]), str(it[2]))
+    if best is not None:
+        return best[2]
+    if fp["cands"]:
+        return str(fp["cands"][0][2])
+    return ""
+
+
+def _foreign_label_text(na_id: str, x_cal: float, fp: Dict[str, object]) -> str:
+    """Plot-Label eines fremden Peaks: 'NA1 - 83 keV' oder, wenn es einen
+    Vorschlag gibt, 'NA1 - 83 keV (Pb212)'."""
+    lbl = f"{na_id} - {x_cal:.0f} keV"
+    sug = _foreign_best_suggestion_name(fp)
+    if sug:
+        lbl += f" ({sug})"
+    return lbl
 
 
 def build_lines_overview_sections(
@@ -13129,13 +13164,16 @@ def save_auto_detect_pages(
     # plain "signal". The wider headings need a little more room, and the headers of
     # a table are drawn without shortening, so the room comes from the NA column:
     # it only ever holds a label like "NA12".
+    # 11.12.2026 (Kosmetik, Nutzer-Screenshot): "signal quality" beruehrte
+    # "line of" - die Zeile bekommt ihre Breite aus "about this row", dessen
+    # langer Text ohnehin mit "..." gekuerzt wird.
     cols4 = [{"head": "", "w": 0.035}, {"head": "best match", "w": 0.20},
              {"head": "overall score", "w": 0.070, "align": "r"},
              {"head": "signal", "w": 0.047}, {"head": "keV", "w": 0.06, "align": "r"},
-             {"head": "signal quality", "w": 0.085},
+             {"head": "signal quality", "w": 0.115},
              {"head": "line of", "w": 0.085}, {"head": "line keV", "w": 0.065, "align": "r"},
              {"head": "signal score", "w": 0.078, "align": "r"},
-             {"head": "about this row", "w": 0.23}]
+             {"head": "about this row", "w": 0.20}]
     body4: List[Dict[str, object]] = []
     for cell in cells:
         wins = bool(cell["first"])
@@ -13306,20 +13344,33 @@ def auto_detect_plot_marks(
     Auto Detect 4, so the mark on the spectrum and the row in the report are decided
     by the same numbers. On this page only the owners of auto_page1_owners appear with
     their colour and label (overall score at or above the score line); a signal whose
-    owner sits below the line is marked like an unassigned one."""
+    owner sits below the line is marked like an unassigned one.
+
+    The label names the peak and, when the verdict has a nuclid for it, that nuclid
+    in brackets - 'NA1 - 83 keV (Pb212)'. For a chain signal the suggestion is the
+    member whose line it sits on; for a single-nuclid owner the owner itself is the
+    nuclid. A peak nobody owns (or whose owner stays below the score line) keeps the
+    plain label, like its grey colour - no second verdict anywhere."""
     marks: List[Dict[str, object]] = []
     if not energies:
         return marks
     peak_colours = auto_detect_peak_colours(data)
     peak_owner: Dict[str, str] = {}
+    peak_sug: Dict[str, str] = {}
     for owner in auto_page1_owners(data):
         label = str(owner.get("label") or "")
         if not label:
             continue
+        kind = str(owner.get("kind") or "")
         for sig in list(owner.get("signals") or []):
             na = str(sig.get("na") or "")
             if na:
                 peak_owner[na] = label
+                sug = str(sig.get("member") or "")
+                if not sug and kind == "nuclide":
+                    sug = label          # hier ist der Owner selbst das Nuclid
+                if sug:
+                    peak_sug[na] = sug
     for p in list(data.get("peaks") or []):
         try:
             e = float(p.get("x_centroid") or p.get("x") or 0.0)
@@ -13332,6 +13383,9 @@ def auto_detect_plot_marks(
             i -= 1
         na = str(p.get("na_id") or "NA")
         lbl = f"{na} - {e:.0f} keV"
+        sug = peak_sug.get(na, "")
+        if sug:
+            lbl += f" ({sug})"
         col = peak_colours.get(na, AUTO_UNASSIGNED_COLOR)
         marks.append(make_annotation(
             x=e, y=float(ys[i]),
@@ -14249,14 +14303,18 @@ def build_result_pdf_stem(
     auto_mode: bool = False,
     when: Optional[datetime.datetime] = None,
 ) -> str:
-    """File name for the result PDF: date, then the nuclides, then the chain.
+    """File name for the result PDF: date, mode, then - only for manual/auto -
+    the selected nuclides and the chain.
 
-    2026-11-18_K40_none.pdf
-    2026-11-18_Eu155+K40_U238-sec.pdf
-    Nothing selected (plain peak search) gives "none", an Auto run gives "auto".
-    The chain part names the series and - when it is not the standard variant -
-    the variant too (U238-chem-sptd). Characters that bother file systems or a shell
-    are replaced by a dash, and a very long selection is shortened.
+    2026-12-11_manual.pdf                     (plain peak search, nothing chosen)
+    2026-12-11_manual_K40_U238-sec.pdf        (manual overlay with a selection)
+    2026-12-11_auto.pdf                       (AutomaticDetect, indication only)
+    The mode names how the run was driven: "manual" (Manual overlay - nuclides and
+    chains chosen in the window) or "auto" (AutomaticDetect). Interactive mode names
+    its PDF separately ("<date>_interactive") and is not built here. The chain part
+    names the series and - when it is not the standard variant - the variant too
+    (U238-chem-sptd). Characters that bother file systems or a shell are replaced by
+    a dash, and a very long selection is shortened.
     """
     stamp = (when or datetime.datetime.now()).strftime(PDF_NAME_DATE_FORMAT)
 
@@ -14265,14 +14323,13 @@ def build_result_pdf_stem(
         text = str(k or "").strip().lower()
         if text and text not in keys:
             keys.append(text)
+    nuclides = ""
     if keys:
         shown = [nuclide_label(k) or k for k in keys[:PDF_NAME_MAX_NUCLIDES]]
         rest = len(keys) - len(shown)
         if rest > 0:
             shown.append(f"{rest}more")   # keep the name short but honest
         nuclides = "+".join(shown)
-    else:
-        nuclides = "auto" if auto_mode else "none"
 
     chains: List[str] = []
     for ck, cv in (chain_specs or []):
@@ -14282,9 +14339,14 @@ def build_result_pdf_stem(
             label = f"{label}-{chain_variant_short(variant)}"
         if label and label not in chains:
             chains.append(label)
-    chain = "+".join(chains) if chains else "none"
+    chain = "+".join(chains)
 
-    stem = f"{stamp}_{nuclides}_{chain}"
+    parts = [stamp, "auto" if auto_mode else "manual"]
+    if nuclides:
+        parts.append(nuclides)
+    if chain:
+        parts.append(chain)
+    stem = "_".join(parts)
     stem = re.sub(r"[^A-Za-z0-9._+-]+", "-", stem).strip("._-")
     if len(stem) > PDF_NAME_MAX_LEN:
         stem = stem[:PDF_NAME_MAX_LEN].strip("._-+")
@@ -14775,7 +14837,9 @@ def interactive_report(
                 expected_energy=(float(line) if line is not None else None),
                 nuclide_key=(str(key) if key else None)))
             fwhm_txt, roi_txt = "-", "-"
+        lit_txt = f"{float(line):.1f}" if line is not None else "-"
         row = [na, lbl + (" (cal)" if m.get("calibrate") else ""),
+               lit_txt,
                f"{centroid:.1f}",
                f"{delta:+.1f}" if delta is not None else "-",
                calib_short, fwhm_txt, roi_txt]
@@ -14787,7 +14851,7 @@ def interactive_report(
                 f"{c['label']} {float(c['line']):.1f} ({float(c['score']):.0f}, "
                 f"{float(c['delta']):+.1f})" for c in cands) or "-")
         table_rows.append(row)
-    table_cols = ["NA", "Signal", "Centroid [keV]", "Delta [keV]", "Calib",
+    table_cols = ["NA", "Signal", "Literatur [keV]", "Centroid [keV]", "Delta [keV]", "Calib",
                   "FWHM [keV]", "ROI counts", "Best candidates (score, delta keV)"]
     table_title = ("Interactive signals   (delta = literature line - centroid; "
                    "Calib = offset / linear / poly; FWHM and ROI only for the "
@@ -16549,7 +16613,9 @@ def main() -> None:
                             range(len(pre_calib_energies)),
                             key=lambda i: abs(pre_calib_energies[i] - fp["x_raw"]),
                         )
-                        lbl = f"{fp['na_id']} - {fp['x_cal']:.0f} keV"
+                        lbl = _foreign_label_text(
+                            str(fp["na_id"]), float(fp["x_cal"]), fp
+                        )
                         annotations.append(make_annotation(
                             x=float(fp["x_cal"]), y=float(search_ys[idx]),
                             detected=True, mark_only=True, foreign=True,
@@ -16672,7 +16738,9 @@ def main() -> None:
                 if verdict:
                     print(verdict)
             for fp in foreign_peaks:
-                lbl = f"{fp['na_id']} - {fp['x_cal']:.0f} keV"
+                lbl = _foreign_label_text(
+                    str(fp["na_id"]), float(fp["x_cal"]), fp
+                )
                 idx = min(
                     range(len(energies)),
                     key=lambda i: abs(energies[i] - fp["x_raw"]),
@@ -16982,7 +17050,8 @@ def main() -> None:
 
     # --- Auto Detect: jeder Peak des Inventars wird im Spektrum markiert ----
     # (NA1, NA2, NA3 ... an seiner eigenen Position; kein Fit, kein ROI, keine
-    # FWHM-Auswertung - die Markierung nennt nur den gefundenen Peak.)
+    # FWHM-Auswertung - die Markierung nennt den gefundenen Peak und, wenn das
+    # Verdikt dazu ein Nuclid hat, dieses Nuclid in Klammern: 'NA1 - 83 keV (Pb212)').
     if auto_info is not None and do_annotation and not chain_specs and not nuclide_keys:
         annotations.extend(auto_detect_plot_marks(auto_info, energies, search_ys))
 
@@ -17177,8 +17246,8 @@ def main() -> None:
         plot_dir = os.path.dirname(args.output) or "."
         plot_stem = os.path.basename(os.path.splitext(args.output)[0])
         # PDF-Modus: alle Plots werden in EINE mehrseitige PDF geschrieben.
-        # Name: Datum, dann die ausgewaehlten Nuklide, dann die Kette
-        # (z. B. 2026-11-18_Eu155+K40_U238-sec.pdf).
+        # Name: Datum, Modus (manual/auto), dann - nur bei Auswahl - Nuklide und
+        # Kette (z. B. 2026-12-11_manual_Eu155+K40_U238-sec.pdf, 2026-12-11_auto).
         pdf_pages = None
         pdf_stem = build_result_pdf_stem(
             nuclide_keys, chain_specs, auto_mode=bool(getattr(args, "auto_suggest", False)))
