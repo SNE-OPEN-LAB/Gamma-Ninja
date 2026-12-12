@@ -265,7 +265,7 @@ row and the Auto Detect button:
   Menus
      File    : open INPUT folder, OUTPUT folder, result PDF, quit
      Settings: save preferences, restore default ranges, hide the title
-               banner and the page logo
+               banner
      (V0.23: "Dark output" and "Open PDF afterwards" moved to the top-right
       row of the window, above the preview buttons.)
      (V0.23 adds a third look to that top-right row: the "Matrix mode"
@@ -365,11 +365,10 @@ change of the interface gets the next number. The detailed development
 notes live in the author's diary (German), which is kept out of this
 repository; every state is also kept as a tag/commit here.
 
-  V0.1 - V0.8   legend and status box out of the spectrum and into the page
+  V0.1 - V0.9   legend and status box out of the spectrum and into the page
                 header, wheel behaviour, Compton labels in the band above the
                 spectrum, ReadMe readable inside the app, delta column in the
                 peak table, result PDF named by its content, new pictures
-  V0.9          SNE seal at a fixed size on every page, page-logo switch
   V0.10         English console text at the source, dark output by default
   V0.11         decay schemes read in one direction, mirrored for two daughters
   V0.12         Auto Detect: peak inventory NA1, NA2, ... and the chain check

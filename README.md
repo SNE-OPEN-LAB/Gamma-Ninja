@@ -147,7 +147,7 @@ nuclide_schemes_bipm.py     scheme entries from BIPM-5 (generated)
 nuclide_schemes_icrp.py     scheme entries from ICRP (generated)
 bipm_extra.py               line lists and nuclide info from BIPM-5 (generated)
 schemes_bipm.json           half-lives, gamma lines, intensities (generated)
-AppIcon/                    window banner, page seal, fallback pictures, icon
+AppIcon/                    window banner, fallback pictures, icon
 INPUT/  OUTPUT/             your spectra / the results
 assets/screenshot.jpg     the picture at the top of this ReadMe
 README.txt                  the ReadMe as shown inside the app (Help > ReadMe)
@@ -318,20 +318,11 @@ text and the PDF report pages. German only remains in user input synonyms
 **dark mode**; untick "Dark output" in section 6 for white output (saved in
 `gui/gui_settings.json`).
 
-## The page mark
-
-Every PDF page and every preview page carries the SNE seal at the top left, the
-same size in light and dark output. Its resolution is set by `PDF_PAGE_DPI` and
-`PDF_LOGO_INTERPOLATION` in `gui/hard_subtract_gui.py`; a bigger original
-(`AppIcon/SNE_LOGO_HD.png` dark, `AppIcon/SNE_LOGO_W_HD.png` light) is used as
-soon as it is in the folder. Settings → "Hide page logo" switches the seal off.
-
 ## What each version changed
 
 | Version | Change |
 |---|---|
-| V0.1 - V0.8 | legend and status box into the page header, wheel behaviour, Compton labels in the band above the spectrum, ReadMe inside the app, delta column, PDF named by its content, new pictures |
-| V0.9 | SNE seal at a fixed size on every page, page-logo switch |
+| V0.1 - V0.9 | legend and status box into the page header, wheel behaviour, Compton labels in the band above the spectrum, ReadMe inside the app, delta column, PDF named by its content, new pictures |
 | V0.10 | English console text at the source, dark output by default |
 | V0.11 | decay schemes read in one direction, mirrored schemes for two daughters |
 | V0.12 | Auto Detect: peak inventory NA1, NA2, ... and the chain cross-check |

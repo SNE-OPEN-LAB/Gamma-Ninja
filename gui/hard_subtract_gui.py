@@ -56,7 +56,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from PIL import Image, ImageChops, ImageFilter, ImageTk
+from PIL import Image, ImageFilter, ImageTk
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -114,26 +114,7 @@ SETTINGS_PATH = os.path.join(HERE, "gui_settings.json")
 # fallback. So the window works even if only the older picture is present.
 HEADER_PATHS = (os.path.join(ROOT, "AppIcon", "SNE_BANNER.jpg"),
                 os.path.join(ROOT, "AppIcon", "HEADER.png"))
-# Page mark (PDF page and its preview in the output window): dark output gets
-# the dark artwork with the bright motif, light output gets the white artwork
-# SNE_LOGO_W.jpg with the purple motif - a dark seal on a white page reads as a
-# black blotch. Both variants are shown at the same size on the page.
-# A bigger original is picked up automatically: put SNE_LOGO_HD.png (dark) or
-# SNE_LOGO_W_HD.png (light) into AppIcon - same picture, more pixels - and the
-# page mark is drawn from that one. The seal is a picture, so a sharper source
-# is the only way to get more real detail into the PDF; both names are also
-# accepted for the dark/light fallbacks.
-LOGO_PATHS_DARK = (os.path.join(ROOT, "AppIcon", "SNE_LOGO_HD.png"),
-                   os.path.join(ROOT, "AppIcon", "SNE_LOGO.png"),
-                   os.path.join(ROOT, "AppIcon", "ICON.png"))
-LOGO_PATHS_LIGHT = (os.path.join(ROOT, "AppIcon", "SNE_LOGO_W_HD.png"),
-                    os.path.join(ROOT, "AppIcon", "SNE_LOGO_W.jpg"),
-                    os.path.join(ROOT, "AppIcon", "SNE_LOGO.png"),
-                    os.path.join(ROOT, "AppIcon", "ICON.png"))
 HEADER_PATH = next((p for p in HEADER_PATHS if os.path.isfile(p)), HEADER_PATHS[0])
-LOGO_PATH_DARK = next((p for p in LOGO_PATHS_DARK if os.path.isfile(p)), LOGO_PATHS_DARK[0])
-LOGO_PATH_LIGHT = next((p for p in LOGO_PATHS_LIGHT if os.path.isfile(p)), LOGO_PATHS_LIGHT[0])
-LOGO_PATH = LOGO_PATH_DARK          # kept: the check tools name this one
 
 # Title banner at the top of the window (AppIcon/SNE_BANNER.jpg, 3009x640, 4.7:1
 # - seal on the left, word mark right of it). The picture is used whole, nothing
@@ -159,36 +140,10 @@ HEADER_CAPTION_PAD = 14          # gap between the banner image and the text
 HEADER_CAPTION_MIN_WRAP = 280    # narrowest text column before it stops shrinking
 HEADER_CAPTION_MAX_WRAP = 820
 
-# Small mark at the top left of every PDF page (and of the preview pages).
-# "badge"  : the artwork as a round seal, corners cut away - reads like a seal
-# "cutout" : the flat dark background of the artwork dissolved, only the motif
-# The mark is a circle now, so the corner radius is a full half of the size.
-PDF_LOGO_STYLE = "badge"
-# 0.095: clearly smaller than the 0.105 of the first V0.9 attempt and still a
-# little larger than the old 0.09 (44.5 pt = 15.7 mm on a 468 pt page). Checked
-# page by page on dark and light output: the seal keeps at least 1 mm clear of
-# the page title on the zoom pages, and on the gamma line overview sheet the
-# text columns start below the seal - see save_lines_overview in hard_subtract.py.
-# Dark artwork (SNE_LOGO.png) and light artwork (SNE_LOGO_W.jpg) are stamped at
-# this one fraction, so light and dark PDF pages show the seal equally big.
-PDF_LOGO_FRACTION = 0.095     # mark height as a fraction of the page height
-PDF_LOGO_MARGIN = 0.004       # distance to the page edge, in page fractions
-PDF_LOGO_ALPHA = 0.92
-PDF_LOGO_CORNER = 0.5         # badge corner radius, fraction of the mark size
-# The seal is a picture, so its sharpness in the PDF depends on two things: how
-# many pixels a page is written with, and which filter shrinks the artwork down
-# to that size. 400 dpi gives the seal about 245 pixels (a printed page needs
-# 300 dpi, so there is room left to zoom in the viewer), and lanczos shrinks
-# the 546 px artwork without the staircase that plain sampling produces. The
-# page itself is vector graphics, so only the seal grows in bytes: a page costs
-# about 65 kB more than before, the page size in points stays untouched.
+# The round SNE page seal that used to sit at the top left of every PDF page
+# was removed on the user's wish (12.12.2026): the pages carry no picture
+# anymore. PDF_PAGE_DPI stays - the pages are written at this resolution.
 PDF_PAGE_DPI = 400            # dpi used when a page is written into the PDF
-PDF_LOGO_INTERPOLATION = "lanczos"
-# How much of the flat outer area is cut away around the page mark before it is
-# used as a round seal (28 = the artwork with its glow, 6 = a little air around
-# it). Only the page mark is trimmed - the window banner is always shown whole.
-LOGO_TRIM_THRESHOLD = 28
-LOGO_TRIM_PAD = 6
 
 # Window palettes. Dark mode mirrors the window (white -> black, black text ->
 # white) and is passed to the engine as --dark so the PDF/plots mirror as well.
@@ -265,83 +220,6 @@ def window_shows_dark(root: "tk.Misc") -> bool:
 
 
 COMPTON_MODES = ("robust", "sensitive")
-
-
-def trim_uniform_border(image: "Image.Image", threshold: int = LOGO_TRIM_THRESHOLD,
-                        pad: int = LOGO_TRIM_PAD) -> "Image.Image":
-    """Cut the flat empty area around an artwork away.
-
-    The border colour is the middle value of the four corners; a row or column
-    belongs to the artwork only if several of its pixels clearly differ from
-    that colour, so JPEG noise and a soft glow do not defeat the cut. A small
-    pad keeps a little air around the artwork. The picture is returned
-    unchanged when there is nothing to cut.
-    """
-    rgb = image.convert("RGB")
-    wide, high = rgb.size
-    pad = max(0, int(round(pad * min(wide, high) / 640.0)))   # same air at any size
-    corners = [rgb.getpixel((x, y))
-               for x in (2, wide - 3) for y in (2, high - 3)]
-    border = tuple(sorted(c[i] for c in corners)[len(corners) // 2] for i in range(3))
-    diff = ImageChops.difference(rgb, Image.new("RGB", rgb.size, border)).convert("L")
-    mask = diff.point(lambda v: 255 if v > threshold else 0)
-    data = mask.tobytes()                      # one byte per pixel, 0 or 255
-    min_hits = 255 * 3
-    rows = [y for y in range(high) if sum(data[y * wide:(y + 1) * wide]) >= min_hits]
-    if not rows:
-        return image
-    top, bottom = rows[0], rows[-1]
-    cols = [x for x in range(wide)
-            if sum(data[y * wide + x] for y in range(top, bottom + 1)) >= min_hits]
-    if not cols:
-        return image
-    left, right = cols[0], cols[-1]
-    box = (max(0, left - pad), max(0, top - pad),
-           min(wide, right + 1 + pad), min(high, bottom + 1 + pad))
-    if box == (0, 0, wide, high):
-        return image
-    return image.crop(box)
-
-
-def rounded_logo(image: "Image.Image") -> "Image.Image":
-    """Round the corners of the mark so it looks like a badge, not a sticker."""
-    from PIL import ImageDraw, ImageFilter
-    radius = int(min(image.size) * PDF_LOGO_CORNER)
-    mask = Image.new("L", image.size, 0)
-    draw = ImageDraw.Draw(mask)
-    draw.rounded_rectangle([0, 0, image.size[0] - 1, image.size[1] - 1], radius=radius, fill=255)
-    # 555 = the height of the artwork as it ships; the soft edge stays in the
-    # same proportion when a bigger original is used.
-    mask = mask.filter(ImageFilter.GaussianBlur(max(1.0, 1.2 * min(image.size) / 555.0)))
-    alpha = Image.composite(image.getchannel("A"), Image.new("L", image.size, 0), mask)
-    mark = image.copy()
-    mark.putalpha(alpha)
-    return mark
-
-
-def cutout_logo(image: "Image.Image") -> "Image.Image":
-    """Make the flat dark background of the artwork transparent.
-
-    The background level is read from the four corners, so a replaced ICON.png is
-    handled without new colour values. Very dark artwork parts stay partly visible.
-    """
-    gray = image.convert("L")
-    wide, high = gray.size
-    corners = [gray.getpixel((x, y))
-               for x in (2, wide - 3) for y in (2, high - 3)]
-    low = max(corners) + 6              # everything at or below this is background
-    high_level = low + 40
-    def fade(value: int) -> int:
-        if value <= low:
-            return 0
-        if value >= high_level:
-            return 255
-        return int(255 * ((value - low) / float(high_level - low)) ** 0.7)
-    from PIL import ImageChops
-    alpha = ImageChops.multiply(gray.point(fade), image.getchannel("A"))
-    mark = image.copy()
-    mark.putalpha(alpha)
-    return mark
 
 
 SMOOTH_CHOICES: List[Optional[int]] = [5, 15, 30, 45, 60, 120]
@@ -638,13 +516,6 @@ class GammaGui:
         self.chain_scheme_var = tk.BooleanVar(value=True)   # scheme page in the PDF
         self.nuclide_scheme_var = tk.BooleanVar(value=True)  # decay scheme per nuclide
         self.header_var = tk.BooleanVar(value=True)
-        self.pdf_logo_var = tk.BooleanVar(value=True)
-        self.pdf_logo_active = True      # plain copy: the worker thread must not read Tk
-        self.logo_src = None             # dark output artwork (pages are black)
-        self.logo_src_light = None       # light output artwork (pages are white)
-        self.logo_dark_output = True     # plain copy of dark_var, read while rendering
-        self.page_logo_menu = None
-        self.page_logo_menu_index = 3
         self.header_src = None
         self.header_photo = None
         self.header_cache: Dict[int, Any] = {}
@@ -694,19 +565,7 @@ class GammaGui:
         self._apply_header_state()
         if self.header_src is None:
             self._append_log("Title banner image not found: " + HEADER_PATH)
-        self.logo_src = self._load_logo_from(LOGO_PATHS_DARK)
-        self.logo_src_light = self._load_logo_from(LOGO_PATHS_LIGHT)
-        if self.logo_src is None and self.logo_src_light is None:
-            self.pdf_logo_var.set(False)
-            self._append_log("Page logo image not found: " + LOGO_PATH_DARK + " / " + LOGO_PATH_LIGHT)
-        elif self.logo_src_light is None:
-            self._append_log("Light output page logo not found: " + LOGO_PATH_LIGHT
-                             + " - using the dark artwork on white pages")
-        elif self.logo_src is None:
-            self._append_log("Dark output page logo not found: " + LOGO_PATH_DARK
-                             + " - using the white artwork on black pages")
         self._update_header_menu()
-        self._update_page_logo_menu()
         self._apply_theme()
         self._refresh_nuclide_list()
         self._refresh_range_list()
@@ -870,9 +729,6 @@ class GammaGui:
         edit_menu.add_command(label="Hide title banner", command=self._toggle_header)
         self.header_menu = edit_menu
         self.header_menu_index = 2
-        edit_menu.add_command(label="Hide page logo", command=self._toggle_page_logo)
-        self.page_logo_menu = edit_menu
-        self.page_logo_menu_index = 3
         menu.add_cascade(label="Settings", menu=edit_menu)
         help_menu = tk.Menu(menu, tearoff=0)
         help_menu.add_command(label="ReadMe (README.txt)", command=self._show_readme)
@@ -1658,86 +1514,6 @@ class GammaGui:
             return
         self._refresh_header()
 
-    # --- Mark on the pages (PDF and preview) ----------------------------------
-
-    def _load_logo_image(self, path: str):
-        try:
-            image = Image.open(path)
-            image.load()
-            image = image.convert("RGBA")
-        except Exception:
-            return None
-        image = trim_uniform_border(image, LOGO_TRIM_THRESHOLD, LOGO_TRIM_PAD)
-        return cutout_logo(image) if PDF_LOGO_STYLE == "cutout" else rounded_logo(image)
-
-    def _load_logo_from(self, paths) -> Optional["Image.Image"]:
-        """First artwork that actually loads (a broken HD file is skipped)."""
-        for path in paths:
-            if not os.path.isfile(path):
-                continue
-            artwork = self._load_logo_image(path)
-            if artwork is not None:
-                return artwork
-        return None
-
-    def _logo_for_output(self) -> Optional["Image.Image"]:
-        """Artwork for the current output look: dark pages or light pages."""
-        if self.logo_dark_output:
-            return self.logo_src if self.logo_src is not None else self.logo_src_light
-        return self.logo_src_light if self.logo_src_light is not None else self.logo_src
-
-    def _stamp_logo(self, fig):
-        """Put the small mark at the top left of a page; returns the artist to remove."""
-        artwork = self._logo_for_output()
-        if artwork is None or not self.pdf_logo_active:
-            return None
-        try:
-            from matplotlib.offsetbox import AnchoredOffsetbox, OffsetImage
-            _x_in, high_in = fig.get_size_inches()
-            # OffsetImage corrects its size by dpi/72, so this stays the same
-            # fraction of the page for every dpi and for the PDF. Both artworks
-            # are measured by their own pixel height, so the dark seal and the
-            # white seal end up the same size on the page.
-            zoom = (high_in * PDF_LOGO_FRACTION) * 72.0 / artwork.height
-            # resample=True plus a real filter: without it the artwork is simply
-            # thinned out to the page resolution, which is what made the seal and
-            # its lettering look pixelated.
-            child = OffsetImage(artwork, zoom=zoom, resample=True,
-                                interpolation=PDF_LOGO_INTERPOLATION)
-            box = AnchoredOffsetbox(loc="upper left", child=child,
-                                    pad=0.0, borderpad=0.0, frameon=False,
-                                    bbox_to_anchor=(PDF_LOGO_MARGIN, 1.0 - PDF_LOGO_MARGIN),
-                                    bbox_transform=fig.transFigure)
-            box.set_alpha(PDF_LOGO_ALPHA)
-            fig.add_artist(box)
-            return box
-        except Exception:
-            return None
-
-    def _logo_available(self) -> bool:
-        """At least one of the two page mark artworks could be loaded."""
-        return self.logo_src is not None or self.logo_src_light is not None
-
-    def _toggle_page_logo(self) -> None:
-        if not self._logo_available():
-            return
-        self.pdf_logo_var.set(not self.pdf_logo_var.get())
-        self._update_page_logo_menu()
-        self._save_settings()
-
-    def _update_page_logo_menu(self) -> None:
-        if self.page_logo_menu is None:
-            return
-        if not self._logo_available():
-            label, state = "Page logo (image missing)", "disabled"
-        else:
-            label = "Hide page logo" if self.pdf_logo_var.get() else "Show page logo"
-            state = "normal"
-        try:
-            self.page_logo_menu.entryconfig(self.page_logo_menu_index, label=label, state=state)
-        except tk.TclError:
-            pass
-
     # --- Form state ---------------------------------------------------
 
     def _on_chain_change(self) -> None:
@@ -2383,11 +2159,6 @@ class GammaGui:
         self.auto_button.configure(state="disabled")
         self.status_var.set("Interactive report writing ...")
         self.run_started = time.time()
-        # Werte, die der Worker-Thread braucht, werden hier kopiert (Tk darf
-        # nur hier genutzt werden) - wie im regulären Lauf: das Logo-Stempel
-        # folgt damit der Benutzereinstellung auch im interaktiven Report.
-        self.pdf_logo_active = bool(self.pdf_logo_var.get()) and self._logo_available()
-        self.logo_dark_output = bool(self.dark_var.get())
         self._append_log("Run: " + " ".join(argv))
         self.worker = threading.Thread(target=self._run_engine, args=(argv,),
                                        daemon=True)
@@ -2423,9 +2194,6 @@ class GammaGui:
         argv = self._build_argv(sample, background, auto_mode=auto_mode) or []
         if auto_mode:
             self.auto_csv_path = None
-        # Values the worker thread needs are copied here (Tk may only be used here).
-        self.pdf_logo_active = bool(self.pdf_logo_var.get()) and self._logo_available()
-        self.logo_dark_output = bool(self.dark_var.get())   # chooses the page mark artwork
         self.preview_target_px = max(600, self.preview_frame.winfo_width(),
                                      int(self.root.winfo_screenwidth() * 0.95))
         self._save_settings()
@@ -2451,7 +2219,6 @@ class GammaGui:
 
         real_pdf_pages = engine.PdfPages
         put = self._queue_put
-        stamp = self._stamp_logo
         preview_px = self.preview_target_px     # copied in _start_run (no Tk in a thread)
 
         class PreviewPdfPages:
@@ -2464,7 +2231,6 @@ class GammaGui:
 
             def savefig(self, fig, **_kwargs) -> None:
                 self.count += 1
-                mark = stamp(fig)                      # mark on the PDF page and the preview
                 try:
                     png = os.path.join(PREVIEW_DIR, f"page_{self.count:02d}.png")
                     fig.savefig(png, dpi=preview_dpi_for(fig, preview_px))
@@ -2472,15 +2238,9 @@ class GammaGui:
                 except Exception as exc:
                     put(("log", f"Preview page {self.count} failed: {exc}"))
                 if self.real is not None:
-                    # A PDF page is vector graphics; the seal is the only picture
-                    # on it. Writing the page at PDF_PAGE_DPI gives the seal its
-                    # full detail (and leaves the page size in points untouched).
+                    # The pages are pure vector graphics (the SNE page seal was
+                    # removed); PDF_PAGE_DPI only fixes the writing resolution.
                     self.real.savefig(fig, dpi=PDF_PAGE_DPI)
-                if mark is not None:
-                    try:
-                        fig.artists.remove(mark)      # one mark per page, never stacked
-                    except Exception:
-                        pass
 
             def close(self) -> None:
                 if self.real is not None:
@@ -3085,7 +2845,6 @@ class GammaGui:
             "chain_scheme": bool(self.chain_scheme_var.get()),
             "nuclide_scheme": bool(self.nuclide_scheme_var.get()),
             "header": bool(self.header_var.get()),
-            "pdf_logo": bool(self.pdf_logo_var.get()),
             "input_swap": bool(self.input_swap_var.get()),
             "auto_fresh": bool(self.auto_fresh_var.get()),
             "preview_zoom": str(self.preview_zoom_choice),
@@ -3155,7 +2914,6 @@ class GammaGui:
         self.chain_scheme_var.set(bool(data.get("chain_scheme", True)))
         self.nuclide_scheme_var.set(bool(data.get("nuclide_scheme", True)))
         self.header_var.set(bool(data.get("header", True)))
-        self.pdf_logo_var.set(bool(data.get("pdf_logo", True)))
         self.input_swap_var.set(bool(data.get("input_swap", False)))
         self.saved_geometry = str(data.get("geometry") or "")
         zoom = str(data.get("preview_zoom") or "Fit")
