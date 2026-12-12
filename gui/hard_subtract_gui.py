@@ -1895,7 +1895,8 @@ class GammaGui:
         """Which spectrum is the sample and which is the background - same rule as
         the engine: the known names (sample.csv / background.csv) decide, otherwise
         exactly two spectra in INPUT are sorted by total counts (more = sample).
-        The 'Swap roles' button reverses an automatic decision."""
+        A single CSV in INPUT is the sample with no background (single-spectrum
+        mode). The 'Swap roles' button reverses an automatic decision."""
         named_sample = self._find_input_file("sample.csv")
         named_background = self._find_input_file("background.csv")
         fixed = {os.path.realpath(p) for p in (named_sample, named_background) if p}
@@ -1911,6 +1912,13 @@ class GammaGui:
             ranked = sorted(rest, key=lambda p: totals[os.path.realpath(p)], reverse=True)
             pair = (ranked[0], ranked[1])
         if pair is None:
+            if not fixed and len(rest) == 1:
+                # Single-spectrum mode (Nutzer-Wunsch 10.12.2026): the one CSV
+                # in INPUT is the sample and there is no background - the run
+                # builds a zero background from it (_zero_background_for).
+                # Before this branch the app answered "Missing files" for any
+                # single file that was not named sample.csv/background.csv.
+                return rest[0], None, "single"
             return named_sample, named_background, "names"
         by_counts = not fixed          # only an automatic decision can be swapped
         sample, background = pair
