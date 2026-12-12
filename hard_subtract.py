@@ -437,11 +437,13 @@ NUCLIDES: Dict[str, List[float]] = {
     # Lu176: keine 55.8-keV-Linie (55-56 keV sind Lutetium-K-Roentgenstrahlung, keine
     # Gamma-Linie des Nuklids). Starke Linien: 201.8 und 306.9 keV.
     "lu176": [88.35, 201.82, 306.88],
-    # Lutetium-K-Roentgenlinien (Kalpha/Kbeta): keine Gamma-Linien, sondern
-    # Rontgenstrahlung aus innerer Umwandlung beim Lu176-Zerfall. Sie erklaeren
-    # den starken Komplex bei 63-68 keV in Lu-Spektren. Amplituden auf Kalpha1
-    # normiert (Literaturverhaeltnisse, gerundet).
-    "lux": [54.86, 55.96, 62.68, 64.77],
+    # Lutetium-K-Roentgenstrahlung: keine Gamma-Linien, sondern Roentgenstrahlung
+    # aus innerer Umwandlung beim Lu176-Zerfall. Nutzer-Befehl 12.12.2026 (direkt):
+    # DER eine X-R-Wert ist 63.0 keV - so nennt es die Referenzsoftware Interspec,
+    # und der unaufloesbare K-Komplex in Lu-Spektren sitzt bei ~63-65 keV, nicht auf
+    # der einzelnen Kalpha-Linie 55-56 keV. Die alte Aufloesung (Kalpha 54.86/55.96,
+    # Kbeta 62.68/64.77) steht hier nur als Kommentar zum Verstaendnis.
+    "lux": [63.0],
     # Am241: ausgewertet wird nur die 59,5-keV-Linie (35,9 %). Die BIPM-Tabelle
     # nennt zuschaetzlich 26,3 / 33,2 / 43,4 keV - das ist Begleitstrahlung der
     # inneren Umwandlung (Np-L-Roentgenlinien bzw. Konversion), keine Gamma-Linie
@@ -585,7 +587,9 @@ NUCLIDE_RELAMP: Dict[str, List[Tuple[float, float]]] = {
               (778.9, 0.47), (964.1, 0.53), (1212.9, 0.37), (1408.0, 0.24)],
     "la138": [(788.74, 0.524), (1435.8, 1.0)],
     "lu176": [(88.35, 0.151), (201.82, 0.972), (306.88, 1.0)],
-    "lux": [(54.86, 0.54), (55.96, 1.0), (62.68, 0.26), (64.77, 0.13)],
+    # Nutzer-Befehl 12.12.2026: ein X-R-Signal bei 63.0 keV (Interspec-Referenz);
+    # alte Kalpha/Kbeta-Verteilung entfaellt (Kommentar steht bei NUCLIDES["lux"]).
+    "lux": [(63.0, 1.0)],
     # Cs137: BaX (Barium-K-Roentgenlinie ~37 keV) auf die 661,7-keV-Linie normiert.
     # Die Zahl ist die Groesse, die dieses Signal im Spektrum hat - nicht die
     # Zerfallsintensitaet: im CsI(Tl)/NaI(Tl)-Spektrum misst die 37-keV-Strahlung
@@ -1030,18 +1034,27 @@ def known_nuclide_key(value: Optional[str]) -> Optional[str]:
 #           gewaehlte Zerfallsreihe - genau das bisherige Verhalten.
 # roi     : Peak-Suche und ROI/FWHM auf der Achse, aber KEIN Kalibrier-Anker
 #           (Nuklid wird angezeigt und ausgewertet, verbiegt aber die Achse nicht).
+# anchor  : nur Kalibrier-Anker - die Peak-Suche findet die Linien fuer den
+#           Achsen-Fit, aber es erfolgt KEINE ROI/FWHM-Auswertung (keine Zeile
+#           in roi.csv, ROI-Tabelle oder Peak-Protokoll). Entkoppelt 'calibrate'
+#           von 'ROI/FWHM' (Nutzer-Wunsch 11.12.2026).
 # overlay : reine Linien-Markierung ohne Peak-Suche, ohne ROI, ohne Anker.
 #           Standard, wenn eine Zerfallsreihe die Achse kalibriert.
 NUCLIDE_ROLE_FULL = "full"
 NUCLIDE_ROLE_ROI = "roi"
+NUCLIDE_ROLE_ANCHOR = "anchor"
 NUCLIDE_ROLE_OVERLAY = "overlay"
-NUCLIDE_ROLES = (NUCLIDE_ROLE_FULL, NUCLIDE_ROLE_ROI, NUCLIDE_ROLE_OVERLAY)
-NUCLIDE_ROLE_RANK = {NUCLIDE_ROLE_OVERLAY: 1, NUCLIDE_ROLE_ROI: 2, NUCLIDE_ROLE_FULL: 3}
+NUCLIDE_ROLES = (NUCLIDE_ROLE_FULL, NUCLIDE_ROLE_ROI, NUCLIDE_ROLE_ANCHOR,
+                 NUCLIDE_ROLE_OVERLAY)
+NUCLIDE_ROLE_RANK = {NUCLIDE_ROLE_OVERLAY: 1, NUCLIDE_ROLE_ROI: 2,
+                     NUCLIDE_ROLE_ANCHOR: 3, NUCLIDE_ROLE_FULL: 4}
 NUCLIDE_ROLE_TERMS: Dict[str, str] = {
     "full": NUCLIDE_ROLE_FULL, "eval": NUCLIDE_ROLE_FULL, "evaluate": NUCLIDE_ROLE_FULL,
     "auswerten": NUCLIDE_ROLE_FULL, "voll": NUCLIDE_ROLE_FULL,
     "calib": NUCLIDE_ROLE_FULL, "kalibrieren": NUCLIDE_ROLE_FULL, "fit": NUCLIDE_ROLE_FULL,
     "anker": NUCLIDE_ROLE_FULL,
+    "anchor": NUCLIDE_ROLE_ANCHOR, "calibonly": NUCLIDE_ROLE_ANCHOR,
+    "kalibriernur": NUCLIDE_ROLE_ANCHOR,
     "roi": NUCLIDE_ROLE_ROI, "peak": NUCLIDE_ROLE_ROI, "messen": NUCLIDE_ROLE_ROI,
     "overlay": NUCLIDE_ROLE_OVERLAY, "mark": NUCLIDE_ROLE_OVERLAY,
     "markierung": NUCLIDE_ROLE_OVERLAY, "nur": NUCLIDE_ROLE_OVERLAY,
@@ -1050,6 +1063,8 @@ NUCLIDE_ROLE_TERMS: Dict[str, str] = {
 NUCLIDE_ROLE_LABELS: Dict[str, str] = {
     NUCLIDE_ROLE_FULL: "peak search + ROI + calibration anchor",
     NUCLIDE_ROLE_ROI: "peak search + ROI, no calibration anchor",
+    NUCLIDE_ROLE_ANCHOR: "calibration anchor only (peak search for the axis fit, "
+                         "no ROI/FWHM evaluation)",
     NUCLIDE_ROLE_OVERLAY: "overlay only (no peak search, ROI or anchor)",
 }
 
@@ -1074,8 +1089,9 @@ def split_nuclide_role(term: str) -> Tuple[str, Optional[str]]:
 
 def nuclide_role(key: Optional[str], roles: Dict[str, Optional[str]],
                  has_chain: bool) -> str:
-    """Wirksame Rolle eines gewaehlten Einzelnuklids: die angesagte Rolle,
-    sonst Standard (Overlay bei gewaehlter Zerfallsreihe, sonst volle Auswertung)."""
+    """Wirksame Rolle eines gewaehlten Einzelnuklids: die angesagte Rolle
+    (full / roi / anchor / overlay), sonst Standard (Overlay bei gewaehlter
+    Zerfallsreihe, sonst volle Auswertung)."""
     role = roles.get(str(key or ""))
     if role in NUCLIDE_ROLES:
         return str(role)
@@ -4536,6 +4552,7 @@ def find_local_peak_scaled(
     model: Optional[ResolutionModel] = None,
     multi_scale: bool = False,
     raw_ys: Optional[List[float]] = None,
+    max_drift_fwhm: Optional[float] = None,
 ) -> Optional[Dict[str, object]]:
     """Peak-Suche mit Glaettungs-Skalenwahl.
 
@@ -4555,6 +4572,11 @@ def find_local_peak_scaled(
             if s > scales[-1]:
                 scales.append(s)
     integ_snr = float(getattr(args, "peak_integrated_snr", PEAK_INTEGRAL_MIN_SNR))
+    # Nutzer-Vereinbarung 12.12.2026: X-R-Komplex-Linien duerfen eine groessere
+    # Drift-Grenze haben (XRAY_COMPLEX_MAX_DRIFT_FWHM); sonst gilt der globale Wert.
+    drift_fwhm = (float(max_drift_fwhm) if max_drift_fwhm is not None
+                  else float(getattr(args, "peak_max_drift_fwhm",
+                                     PEAK_MAX_DRIFT_FWHM)))
     def _no_peak_no_width(att: Dict[str, object]) -> Dict[str, object]:
         """Ohne eigenen Peak gehoert die gemessene Halbwertsbreite einem fremden
         Gipfel. Die Felder wandern sonst als kleine Kreise an die Kurve (z. B.
@@ -4580,8 +4602,7 @@ def find_local_peak_scaled(
             smooth_window=s,
             neighbor_bins=args.peak_neighbor_bins,
             model=model,
-            max_drift_fwhm=float(getattr(args, "peak_max_drift_fwhm",
-                                         PEAK_MAX_DRIFT_FWHM)),
+            max_drift_fwhm=drift_fwhm,
             raw_ys=raw_ys,
             integrated_min_snr=integ_snr,
         )
@@ -4609,6 +4630,7 @@ def re_search_annotation(
     model: Optional[ResolutionModel] = None,
     multi_scale: bool = False,
     raw_ys: Optional[List[float]] = None,
+    max_drift_fwhm: Optional[float] = None,
 ) -> Dict[str, object]:
     """Peak-Suche für eine Annotation nach Kalibrierung erneut durchführen.
 
@@ -4626,10 +4648,17 @@ def re_search_annotation(
     if exp is None:
         return ann
     exp = float(exp)
+    # Nutzer-Vereinbarung 12.12.2026: X-R-Komplex-Linien (Nuercleus-Schluessel
+    # in XRAY_SUPPLEMENT_KEYS, z. B. LuX bei Lu176) bekommen bei JEDEM Neu-Suchen
+    # die groesserzuegige Drift-Grenze - auch nach der Kalibrierung (dort war der
+    # Komplex um 0.007 keV durchgefallen). Gamma-Linien bleiben bei 0.75 x FWHM.
+    if max_drift_fwhm is None and str(ann.get("nuclide_key") or "") in XRAY_SUPPLEMENT_KEYS:
+        max_drift_fwhm = XRAY_COMPLEX_MAX_DRIFT_FWHM
     result = find_local_peak_scaled(
         energies, search_ys, exp, args, search_smooth, model,
         multi_scale=bool(multi_scale or ann.get("nuclide_mark")),
         raw_ys=raw_ys,
+        max_drift_fwhm=max_drift_fwhm,
     )
     if ann.get("nuclide_mark"):
         out = dict(ann)
@@ -4669,6 +4698,10 @@ def re_search_annotation(
         result["nuclide_mark"] = True
     if ann.get("no_calib"):
         result["no_calib"] = True
+    if ann.get("calib_only"):
+        # Rolle 'anchor' darf den Flag-Verlust beim Neu-Suchen nicht ueberstehen:
+        # keine ROI/FWHM-Auswertung, auch nicht nach Kalibrierung/Verfeinerung.
+        result["calib_only"] = True
     return result
 
 
@@ -5065,6 +5098,7 @@ def save_svg_plot(
     badge: Optional[str] = None,
     warning: Optional[str] = None,
     y_log: bool = False,
+    unfitted: bool = False,
 ) -> bool:
     if not energies or not nets:
         return False
@@ -5093,10 +5127,11 @@ def save_svg_plot(
         row_height = min(18.0, max(11.0, (0.45 * base_height - 36.0 - title_h) / n_tab))
         table_font = max(6.0, min(10.0, row_height * 0.62))
         table_extra = 10.0 + title_h + row_height * n_tab + 14.0
-    # Overlay-Label-Band ueber dem Spektrum (Reihen-Overlay + Einzelnuklide + NA)
+    # Overlay-Label-Band ueber dem Spektrum (Reihen-Overlay + Einzelnuklide + NA
+    # + Nur-Achsenanker 'anchor')
     overlay_anns = [a for a in annotations
                     if a.get("overlay") or a.get("nuclide_mark") or a.get("foreign")
-                    or is_expected_but_undetected(a)]
+                    or a.get("calib_only") or is_expected_but_undetected(a)]
     overlay_anns.sort(key=lambda a: float(a.get("x", minx)))
     overlay_layout = _overlay_label_layout(overlay_anns, minx, maxx)
     n_overlay_rows = min(OVERLAY_CHUNK_ROWS, len(overlay_anns))
@@ -5167,7 +5202,7 @@ def save_svg_plot(
         # Peak zu erwarten gewesen waere, und zeigen kein Signal an.
         if a.get("color"):
             color = plot_color(str(a["color"]))
-        elif nuclide_mark:
+        elif nuclide_mark or a.get("calib_only"):
             color = plot_color("#888888")
         elif overlay:
             color = plot_color("#2ca02c")
@@ -5175,7 +5210,8 @@ def save_svg_plot(
             color = plot_color("#d62728") if detected else plot_color("#888888")
         roi_lo = a.get("roi_lo")
         roi_hi = a.get("roi_hi")
-        if roi_lo is not None and roi_hi is not None and not nuclide_mark and detected:
+        if (roi_lo is not None and roi_hi is not None
+                and not nuclide_mark and not a.get("calib_only") and detected):
             seg = _segment_points(x, y, float(roi_lo), float(roi_hi))
             if seg:
                 lo_use = min(p[0] for p in seg)
@@ -5193,7 +5229,8 @@ def save_svg_plot(
         fwhm_right = a.get("fwhm_right")
         fwhm_half_y = a.get("fwhm_half_y")
         if (fwhm_left is not None and fwhm_right is not None
-                and fwhm_half_y is not None and not nuclide_mark and detected):
+                and fwhm_half_y is not None and not nuclide_mark
+                and not a.get("calib_only") and detected):
             if minx <= float(fwhm_left) <= maxx and minx <= float(fwhm_right) <= maxx:
                 if miny <= float(fwhm_half_y) <= maxy:
                     lx, rx = X(float(fwhm_left)), X(float(fwhm_right))
@@ -5215,7 +5252,7 @@ def save_svg_plot(
                 f'stroke="{color}" stroke-width="1" stroke-dasharray="4,4"/>'
             )
             ann_lines.extend(relamp_bar(px, color, a.get("rel_amp")))
-            if (overlay or nuclide_mark or a.get("foreign")
+            if (overlay or nuclide_mark or a.get("foreign") or a.get("calib_only")
                     or is_expected_but_undetected(a)):
                 info = overlay_layout.get(id(a))
                 if info is not None:
@@ -5448,23 +5485,44 @@ def _build_table_rows_from_annotations(
         cols = cols + ["calib"]   # letzter Spalt: welcher Kalibrier-Typ galt
     no_eval = ("delta", "fwhm", "fwhm_percent", "roi_lo", "roi_hi", "roi_width",
                "roi_counts", "roi_basis")
+    # ROI-/FWHM-Spalten gehoeren nur zu Linien, die auch nach ROI/FWHM
+    # ausgewertet wurden. Ein Nur-Achsenanker (Rolle 'anchor', calib_only) wird
+    # bewusst NICHT nach ROI/FWHM ausgewertet - fuer ihn bleiben diese Felder
+    # leer. Hat ueberhaupt keine Zeile ROI-Daten (reiner Anker-/Overlay-Lauf),
+    # entfallen die Spalten ganz, damit die Tabelle nicht leer wirkt (Nutzer
+    # 11.12.2026: auch ohne ROI/FWHM soll die alte Tabelle mit Signal Ja/Nein,
+    # Literaturwert, Centroid und Delta gezeigt werden).
+    roi_fwhm_cols = ("fwhm", "fwhm_percent", "roi_lo", "roi_hi", "roi_width",
+                     "roi_counts", "roi_basis")
     rows: List[List[str]] = []
+    any_roi = False
     for a in annotations:
         # Overlay-Markierungen (Zerfallsreihen) gehören nicht in die ROI-Tabelle.
         if a.get("overlay") or a.get("mark_only"):
             continue
         detected = bool(a.get("detected"))
+        calib_only = bool(a.get("calib_only"))
         cells = []
         for c in cols:
             if c == "calib":
                 cells.append(calibration_type)
+            elif calib_only and c in roi_fwhm_cols:
+                cells.append("")   # Achsenanker: keine ROI/FWHM-Auswertung
             elif not detected and c in no_eval:
                 cells.append("")   # ROI-/FWHM-Auswertung nur bei erkanntem Signal
             elif c == "delta":
                 cells.append(_fmt_cell("delta", annotation_delta_keV(a), x_unit))
             else:
-                cells.append(_fmt_cell(c, a.get(c), x_unit))
+                v = _fmt_cell(c, a.get(c), x_unit)
+                cells.append(v)
+                if c in roi_fwhm_cols and v:
+                    any_roi = True
         rows.append(cells)
+    if rows and not any_roi:
+        keep = [c for c in cols if c not in roi_fwhm_cols]
+        idx = [cols.index(c) for c in keep]
+        rows = [[r[i] for i in idx] for r in rows]
+        cols = keep
     return cols, rows
 
 
@@ -5544,6 +5602,11 @@ def band_label_text(a: Dict[str, object]) -> str:
     peak_text ("Compton edge (of K40 1461)") wiederholt nur, was die zugehoerige
     Senkrechte schon zeigt, und waer fuer eine Bandzeile zu lang."""
     if a.get("compton_marker"):
+        return str(a.get("label") or a.get("peak_text") or "")
+    if _is_manual_search_line(a):
+        # Nutzer-Regel 12.12.2026: im Label-Band steht der LINEN-NAME (er haengt
+        # an die gestrichelte Literatur-Position); die ROI-Zahlen stehen in der
+        # Tabelle, nicht am Signal.
         return str(a.get("label") or a.get("peak_text") or "")
     return str(a.get("peak_text") or a.get("label") or "")
 
@@ -5929,6 +5992,21 @@ def is_expected_but_undetected(ann: Dict[str, object]) -> bool:
                 and not ann.get("compton_band"))
 
 
+def _is_manual_search_line(ann: Dict[str, object]) -> bool:
+    """Manuelle Overlay-Suchlinie (Einzelnuklid-Abfrage inkl. X-R-Beigabe).
+
+    Nutzer-Regel 12.12.2026: Bei diesen Linien sind Literatur-Position und
+    gemessenes Signal ENTKOPPELT: die gestrichelte Linie steht immer auf der
+    Literatur-Energie (und wandert nie), die Signal-Marke sitzt am gemessenen
+    Peak - mit ROI als Integralband, ohne ROI als kleiner Strich nach oben;
+    der Nuklid-Name steht im Label-Band (an der Literatur-Position), nicht am
+    Signal."""
+    return bool(ann.get("nuclide_key")) and not ann.get("auto_mark") \
+        and not ann.get("overlay") and not ann.get("nuclide_mark") \
+        and not ann.get("foreign") and not ann.get("compton_marker") \
+        and not ann.get("compton_band")
+
+
 # ---------------------------------------------------------------------------
 # Legende und Status-Kaestchen in der Kopfzeile (neben dem Titel)
 # ---------------------------------------------------------------------------
@@ -5951,6 +6029,7 @@ BADGE_FONT_PT = 7.5
 
 def _legend_entries(
     annotations: List[Dict[str, object]], show_relamp: bool,
+    unfitted: bool = False, log_on: bool = False,
 ) -> List[Tuple[str, str, str]]:
     """Die Legenden-Zeilen (Text, Farbe, Art) - bewusst ohne matplotlib-Objekte.
     Die Breite des Spektrums und die Titelgroesse haengen von der Legende ab und
@@ -5966,13 +6045,21 @@ def _legend_entries(
             if var and var != "default":
                 name = f"{name} [{chain_variant_short(var)}]"
             chain_seen.setdefault(name, plot_color(str(a.get("color") or "#2ca02c")))
-    if show_relamp and any(a.get("rel_amp") is not None for a in annotations):
+    if (show_relamp and not log_on
+            and any(a.get("rel_amp") is not None
+                    and not (unfitted and _is_manual_search_line(a))
+                    for a in annotations)):
+        # Der Legenden-Eintrag folgt den TATSAECHlich gezeichneten Balken: auf
+        # der ungefitteten Seite (manuelle Linien) traegt kein Balken bei.
         items.append(("rel. amplitude (literature)", plot_color("#444444"), "patch"))
     for name, col in chain_seen.items():
         items.append((f"{name} (overlay)", col, "dash"))
     if any(a.get("nuclide_mark") for a in annotations):
         items.append(("Single nuclide (mark only) (overlay)", plot_color("#888888"), "dash"))
-    if any(is_expected_but_undetected(a) for a in annotations):
+    if any(_is_manual_search_line(a) for a in annotations):
+        # Nutzer-Regel 12.12.2026: gestrichelt = Literatur-Position, immer da.
+        items.append(("expected line (literature)", plot_color("#888888"), "dash2"))
+    elif any(is_expected_but_undetected(a) for a in annotations):
         # Graue Senkrechte = Position, an der die Literatur-Linie erwartet wurde;
         # ein als Peak erkanntes Signal sitzt dort nicht.
         items.append(("expected line (no peak detected)", plot_color("#888888"), "dash2"))
@@ -6093,6 +6180,7 @@ def save_matplotlib_plot(
     pdf_pages: Optional[object] = None,
     y_log: bool = False,
     auto_summary_lines: Optional[List[Tuple[str, str]]] = None,
+    unfitted: bool = False,
 ) -> bool:
     if not HAS_MATPLOTLIB:
         return False
@@ -6106,7 +6194,8 @@ def save_matplotlib_plot(
     # Titel. Ihr Mass ist schon vor dem Figurenbau bekannt, weil Titelbreite und
     # Kopfraum davon abhaengen - das Spektrum selbst bleibt so breit wie bisher.
     fig_w_pts0 = max(6.0, width / 100.0) * 72.0
-    legend_items = _legend_entries(annotations, show_relamp)
+    legend_items = _legend_entries(annotations, show_relamp, unfitted=unfitted,
+                                   log_on=bool(y_log))
     head_span_pts = LEGEND_HEAD_SPAN_FRAC * fig_w_pts0
     side_gap_pts = LEGEND_HEADER_SIDE_GAP * fig_w_pts0
     title_natural_pts = max(1.0, len(str(title))) * 0.55 * 11.0
@@ -6168,6 +6257,11 @@ def save_matplotlib_plot(
 
     def relamp_bar(x_pos: float, color: str, amp_value: object) -> None:
         """Amplituden-Balken auf der Achsenunterkante; Höhe in Achsenprozent."""
+        if log_on:
+            # Nutzer-Regel 12.12.2026: in Logarithmus-Darstellungen der PDF
+            # erscheinen keine relativen Amplituden-Balken (wie auch kein
+            # ROI-Band/FWHM) - das symlog-Bild bleibt ruhig.
+            return
         if not show_relamp or amp_value is None:
             return
         if blended_transform_factory is None or Rectangle is None:
@@ -6264,7 +6358,7 @@ def save_matplotlib_plot(
         # Peak zu erwarten gewesen waere, und zeigen kein Signal an.
         if a.get("color"):
             color = plot_color(str(a["color"]))
-        elif nuclide_mark:
+        elif nuclide_mark or a.get("calib_only"):
             color = plot_color("#888888")
         elif overlay:
             color = plot_color("#2ca02c")
@@ -6272,8 +6366,10 @@ def save_matplotlib_plot(
             color = plot_color("#d62728") if detected else plot_color("#888888")
         # Einzelnuklid-Markierung: gleiche Optik wie Reihen-Overlay (graue
         # gestrichelte Senkrechte + horizontales Label im Band), ohne
-        # FWHM-/Dreiecks-/ROI-Zeichen.
-        if nuclide_mark:
+        # FWHM-/Dreiecks-/ROI-Zeichen. Nur-Achsenanker (Rolle 'anchor',
+        # calib_only) bekommen dieselbe Strichlinie - ohne ROI/FWHM-Auswertung
+        # gehoert hier keine Peak-Markierung hin (Nutzer-Wunsch 11.12.2026).
+        if nuclide_mark or a.get("calib_only"):
             if a.get("x") is not None and minx <= float(a["x"]) <= maxx:
                 ax.plot([float(a["x"]), float(a["x"])], [miny, plot_top],
                         color=color, linestyle="--", linewidth=1.0)
@@ -6338,15 +6434,37 @@ def save_matplotlib_plot(
         # nicht. Die Beschriftung steht spaeter im Label-Band.
         if (not detected and a.get("x") is not None
                 and not a.get("compton_marker") and not a.get("compton_band")
+                and not _is_manual_search_line(a)
                 and minx <= float(a["x"]) <= maxx):
             ax.plot([float(a["x"]), float(a["x"])], [miny, plot_top],
                     color=color, linestyle=(0, (5.0, 3.0)), linewidth=1.1,
                     zorder=3.0)
             relamp_bar(float(a["x"]), color, a.get("rel_amp"))
             continue
+        # Nutzer-Regel 12.12.2026: die Literatur-Linie (gestrichelt) steht
+        # immer an ihrer Nominalenergie - auch wenn dort ein Signal gefunden
+        # wurde. Der Restfehler wird so im Bild sichtbar, nicht versteckt.
+        manual_line = _is_manual_search_line(a)
+        lit_x = a.get("expected_energy") if manual_line else None
+        if lit_x is not None and minx <= float(lit_x) <= maxx:
+            ax.plot([float(lit_x), float(lit_x)], [miny, plot_top],
+                    color=plot_color("#888888"), linestyle=(0, (5.0, 3.0)),
+                    linewidth=1.1, zorder=3.0)
+            if not unfitted:
+                # Nutzer-Regel 12.12.2026: Seite 1 ist die reine Literatur-
+                # Ansicht - Amplituden-Balken und Signal-Marken gehonren auf
+                # die gefittete Bewertungsseite.
+                relamp_bar(float(lit_x), color, a.get("rel_amp"))
         roi_lo = a.get("roi_lo")
         roi_hi = a.get("roi_hi")
-        if roi_lo is not None and roi_hi is not None:
+        # Nutzer-Regel 12.12.2026: die Integralauswertung (Band + FWHM) gilt
+        # erst auf der GEFITTETEN Seite - auf der ungefitteten Seite steht die
+        # Literatur-Linie fix an ihrer Position, das Signal zeigt nur den Strich.
+        # Nutzer-Regel 12.12.2026: in Logarithmus-Darstellungen wird die
+        # Integraldarstellung (ROI-Band + FWHM) NICHT gezeichnet - die
+        # Auswertung steht in der Tabelle, das Bild in symlog bleibt ruhig.
+        if roi_lo is not None and roi_hi is not None \
+                and not (unfitted and manual_line) and not log_on:
             seg = _segment_points(x, y, float(roi_lo), float(roi_hi))
             if len(seg) >= 2:
                 ax.fill_between([p[0] for p in seg], 0.0, [p[1] for p in seg],
@@ -6357,7 +6475,9 @@ def save_matplotlib_plot(
         fwhm_left = a.get("fwhm_left")
         fwhm_right = a.get("fwhm_right")
         fwhm_half_y = a.get("fwhm_half_y")
-        if fwhm_left is not None and fwhm_right is not None and fwhm_half_y is not None:
+        if (fwhm_left is not None and fwhm_right is not None
+                and fwhm_half_y is not None
+                and not (unfitted and manual_line) and not log_on):
             if minx <= float(fwhm_left) <= maxx and minx <= float(fwhm_right) <= maxx:
                 if miny <= float(fwhm_half_y) <= maxy:
                     ax.plot(
@@ -6380,12 +6500,23 @@ def save_matplotlib_plot(
                 py = float(y[_j])
                 if not (miny <= float(py) <= maxy):
                     py = 0.0 if miny <= 0.0 <= maxy else 0.5 * (miny + maxy)
-            if py is not None and miny <= float(py) <= maxy:
-                ax.plot([float(px)], [float(py)], marker="v", color=color, markersize=7)
+            text = ""
+            if manual_line:
+                # Signal-Marke ohne Nuklid-Annotation: mit ROI ist das Band
+                # oben die Darstellung, ohne ROI ein kleiner Strich nach oben.
+                if ((not unfitted) and (roi_lo is None or roi_hi is None)
+                        and a.get("detected")
+                        and py is not None and miny <= float(py) <= maxy):
+                    ax.plot([float(px), float(px)],
+                            [float(py), float(py) + 0.03 * (maxy - miny)],
+                            color=color, linewidth=1.6, zorder=4.0)
             else:
-                ax.axvline(float(px), color=color, linestyle=":", linewidth=1.0)
-            relamp_bar(float(px), color, a.get("rel_amp"))
-            text = _peak_annotation_text(a)
+                if py is not None and miny <= float(py) <= maxy:
+                    ax.plot([float(px)], [float(py)], marker="v", color=color, markersize=7)
+                else:
+                    ax.axvline(float(px), color=color, linestyle=":", linewidth=1.0)
+                relamp_bar(float(px), color, a.get("rel_amp"))
+                text = _peak_annotation_text(a)
             if text:
                 if float(px) < minx + 0.7 * (maxx - minx):
                     dx, ha = 10, "left"
@@ -6418,7 +6549,8 @@ def save_matplotlib_plot(
     # der erwarteten Stelle, der Name gehoert in dasselbe Label-Band.
     overlay_anns = [a for a in annotations
                     if (a.get("overlay") or a.get("nuclide_mark") or a.get("foreign")
-                        or is_expected_but_undetected(a)
+                        or a.get("calib_only") or is_expected_but_undetected(a)
+                        or (_is_manual_search_line(a) and a.get("expected_energy") is not None)
                         # Compton-Kante und Backscatter: Label oben im Band statt
                         # im Spektrum (nur wenn die Markierung im Ausschnitt liegt).
                         or (a.get("compton_marker") and a.get("x") is not None
@@ -6685,7 +6817,7 @@ def save_matplotlib_plot(
         _caution_text = ("CAUTION: AUTO-DETECT MODE\n"
                          "HAS ITS LIMITATIONS &\n"
                          "DEPENDS HIGHLY ON GOOD\n"
-                         "SPECTROMETER CALIBRATION")
+                         "SPECTROMETER CALIBRATION AND SNR")
         fig.text(_caution_x, 0.99, _caution_text,
                  ha="center", va="top", fontsize=7.0,
                  color="#e67e00", zorder=8, fontweight="bold")
@@ -6741,6 +6873,8 @@ def write_roi_csv(path: str, annotations: List[Dict[str, object]], x_unit: str) 
             for a in annotations:
                 if a.get("foreign"):
                     continue  # "NA - keV"-Markierung, kein ROI-Eintrag
+                if a.get("calib_only"):
+                    continue  # Nur-Achsenanker (Rolle 'anchor'): keine ROI-Auswertung
                 detected = bool(a.get("detected"))
                 w.writerow([
                     str(a.get("label", "")),
@@ -7753,6 +7887,16 @@ AUTO_GROUP_SCORE_FLOOR = 10.0         # an adjusted row never falls below this
 # has a missing strong line, the supplement's matched peaks count as
 # additional evidence (characteristic X-rays are decay signatures).
 NUCLIDE_XRAY_SUPPLEMENTS: Dict[str, str] = {"lu176": "lux"}
+# Nutzer-Vereinbarung 12.12.2026 (Lu176, manuelle Auswertung): der unaufloesbare
+# Lu-K-X-R-Komplex ist EIN Signal bei ca. 56 keV. Sein gemessener Centroid darf
+# legit bis zu EINE ganze Detektorbreite von einer einzelnen Literatur-Linie
+# abweichen (Lu176-Testspektrum: Komplex bei ~65 keV auf der kalibrierten Achse,
+# 9.114 keV von der 55.96-Linie - die uebliche Drift-Grenze 0.75 x FWHM = 9.103
+# lies ihn um 0.007 keV durchfallen). X-R-Komplex-Linien bekommen deshalb eine
+# groesserzuegige Drift-Grenze (1.0 x FWHM); GAMMA-Linien behalten 0.75. Der
+# ehrliche Bericht ("Peak X keV ueber/unter der Linie") bleibt unveraendert.
+XRAY_SUPPLEMENT_KEYS: frozenset = frozenset(NUCLIDE_XRAY_SUPPLEMENTS.values())
+XRAY_COMPLEX_MAX_DRIFT_FWHM: float = 1.0
 
 AUTO_GROUP_MAX_SIGNALS = 8            # signals of one pattern shown in the tables
 
@@ -10043,6 +10187,34 @@ def auto_detect_candidates(
             strong_signals=strong_named)
         res = auto_detect_match_peaks(groups, peaks, model, fingerprint=fingerprint)
         res.update(auto_detect_score_candidate(res, peaks, model))
+        # Nutzer-Regel 12.12.2026 (Korrektur nach Befund): LuX gehoert zum
+        # Lu176-Set - waere der X-R-Komplex wirklich das Signal eines Lu176-
+        # Zerfalls, muessten auch die starken Lu176-Linien sichtbar sein.
+        # Fehlen sie in diesem Spektrum, straft DIESELBE Missing-Line-Logik
+        # (AUTO_GROUP_MISSING_PENALTY je fehlender starker Mutter-Linie, Cap
+        # AUTO_GROUP_MISSING_CAP) den LuX-Score ab: eine einzelne X-R-Linie ist
+        # ohne sichtbare Geschwister-Linien kein eigenstaendiger Beweis. Das
+        # ist die seit langem bestehende AutoDetect-Logik, nicht eine neue Decke.
+        if str(key) in XRAY_SUPPLEMENT_KEYS:
+            parent = next((p for p, s in NUCLIDE_XRAY_SUPPLEMENTS.items()
+                           if str(s) == str(key)), None)
+            if parent is not None:
+                missing_parent = 0
+                for pe, pa in (NUCLIDE_RELAMP.get(parent) or []):
+                    pe, pa = float(pe), float(pa)
+                    if pa < AUTO_STRONG_REL_AMP:
+                        continue
+                    tol = max(2.0, 0.5 * float(model.fwhm(pe)) if model else 0.0)
+                    if not any(abs(float(p.get("x_centroid") or 0.0) - pe) <= tol
+                               for p in peaks if not bool(p.get("weak"))):
+                        missing_parent += 1
+                if missing_parent:
+                    res["score"] = max(
+                        0.0,
+                        float(res.get("score") or 0.0)
+                        - min(AUTO_GROUP_MISSING_CAP,
+                              AUTO_GROUP_MISSING_PENALTY * missing_parent))
+                    res["xray_missing_parent"] = missing_parent
         cand: Dict[str, object] = {
             "kind": kind, "key": key, "variant": variant, "label": label,
             "arg": arg, "result": res, "lines": lines, "note": None,
@@ -11642,22 +11814,61 @@ def auto_detect_conclusion(data: Dict[str, object]) -> Dict[str, object]:
                      "axis": float(grp.get("axis_note_kev") or 0.0),
                      "verdict": str(grp.get("verdict") or "")}
             nuc_owners[label] = owner
+        own_sigs: List[Dict[str, object]] = []
+        shared_sigs: List[Dict[str, object]] = []
         for sig in list(grp.get("signals") or []):
             na = str(sig.get("na") or "")
-            if not na or na in na_owner:
-                continue      # a chain signal is settled for that chain
+            if not na:
+                continue
+            if na in na_owner:
+                prev = na_owner.get(na) or {}
+                if str(prev.get("kind") or "") == "nuclide":
+                    # Nutzer-Regel 12.12.2026: Ein staerkeres Nuklid-Muster
+                    # (frueher verarbeitet - hoeherer Candidate-Score, "Ober
+                    # sticht Unter") besitzt dieses Signal bereits. Die
+                    # AUSWERTUNG bleibt vollstaendig: das Signal bleibt als
+                    # Linie dieses Musters sichtbar (Auto Detect 4,
+                    # auto_detect.csv und die PDF-Tabellen zeigen alle Linien
+                    # eines Kandidaten mit vollem Candidate-Score). Der
+                    # Score-Abzug fuer verlorene Signale vom 11.12. war falsch
+                    # und ist entfernt - er veraenderte die Auswertungsseiten.
+                    # Besitzer bleibt das staerkere Nuklid (na_owner
+                    # unveraendert); NUR Seite 1 (auto_page1_owners) schliesst
+                    # ein Muster aus, wenn ein hoeher scorendes Nuklid bereits
+                    # zwei oder mehr seiner Linien beansprucht. Kettenbesitz
+                    # zaehlt nicht mit (Ketten sind etabliert, kein Wettbewerb).
+                    here = peak_of.get(na) or {}
+                    shared_sigs.append({
+                        "na": na,
+                        "energy": float(here.get("energy") or 0.0),
+                        "weak": bool(here.get("weak")),
+                        "snr": float(here.get("snr") or 0.0),
+                        "peak_score": float(sig.get("score") or 0.0),
+                        "member": "", "line_kev": float(sig.get("line_kev") or 0.0),
+                        "above": bool(float(sig.get("score") or 0.0) >= min_score),
+                        "axis": float(grp.get("axis_note_kev") or 0.0),
+                        "shared_with": str(prev.get("label") or "")})
+                continue      # ein fremdes / ketten-fixes Signal ist settled
             here = peak_of.get(na) or {}
-            owner["signals"].append({"na": na, "energy": float(here.get("energy") or 0.0),
-                                     "weak": bool(here.get("weak")),
-                                     "snr": float(here.get("snr") or 0.0),
-                                     "peak_score": float(sig.get("score") or 0.0),
-                                     "member": "", "line_kev": float(sig.get("line_kev") or 0.0),
-                                     "above": bool(float(sig.get("score") or 0.0) >= min_score),
-                                     "axis": float(grp.get("axis_note_kev") or 0.0)})
+            own_sigs.append({"na": na, "energy": float(here.get("energy") or 0.0),
+                             "weak": bool(here.get("weak")),
+                             "snr": float(here.get("snr") or 0.0),
+                             "peak_score": float(sig.get("score") or 0.0),
+                             "member": "", "line_kev": float(sig.get("line_kev") or 0.0),
+                             "above": bool(float(sig.get("score") or 0.0) >= min_score),
+                             "axis": float(grp.get("axis_note_kev") or 0.0)})
             na_owner[na] = owner
             na_next[na] = ("", 0.0)
-        if not owner["signals"]:
+        if not own_sigs:
+            # Kein eigenes Signal in diesem Spektrum: das Muster bleibt ganz
+            # aus der Auswertung aussen (wie vor der Regel vom 12.12.) - auch
+            # wenn staerkere Nuklide Signale auf seinen Linien tragen.
             continue
+        owner["signals"].extend(own_sigs)
+        if shared_sigs:
+            owner["signals"].extend(shared_sigs)
+            owner["shared"] = [(str(s["na"]), str(s["shared_with"]))
+                               for s in shared_sigs]
         if not owner["colour"]:
             owner["colour"] = NUCLIDE_MARK_COLORS[nuclide_index % len(NUCLIDE_MARK_COLORS)]
             nuclide_index += 1
@@ -13298,12 +13509,40 @@ def auto_page1_owners(data: Dict[str, object]) -> List[Dict[str, object]]:
     the console section and the conclusion rows of auto_detect.csv are untouched, so the
     reader can still see the weak assignment there and read why it is weak. This is a
     filter on what the plot page presents, not a second verdict - who owns a signal is
-    still decided once, in auto_detect_conclusion."""
+    still decided once, in auto_detect_conclusion.
+
+    Nutzer-Regel 12.12.2026 (gilt AUF DIESER SEITE): ein Nuklid-Muster bleibt
+    hier draussen, wenn ein hoeher scorendes Nuklid-Muster bereits zwei oder
+    mehr seiner Linien beansprucht (Lu176-Spektrum: Lu176 90.3 beansprucht
+    NA2+NA4 von Pa231 83.5 - Pa231 wird auf dieser Seite nicht markiert). Die
+    Auswertung ueberall sonst bleibt vollstaendig: Auto Detect 4, das Konsolen-
+    Log und auto_detect.csv zeigen Pa231 mit vollem Score und allen seinen
+    Linien als Zweitplatzierten."""
     concl = auto_detect_conclusion(data)
     # the score line of this run, the same one auto_detect_conclusion judged by
     line = float(concl.get("min_score") or data.get("min_score") or AUTO_SHOW_MIN_SCORE)
-    return [owner for owner in list(concl.get("owners") or [])
-            if float(owner.get("score") or 0.0) >= line]
+    all_owners = list(concl.get("owners") or [])
+    kept: List[Dict[str, object]] = []
+    for owner in all_owners:
+        if float(owner.get("score") or 0.0) < line:
+            continue
+        # Nutzer-Regel 12.12.2026 - nur diese Seite: zwei oder mehr Linien,
+        # die ein hoeher scorendes Nuklid besitzt -> kein Auftritt hier.
+        # Kettenbesitz zaehlt nicht mit (Ketten sind etabliert, kein Wettbewerb).
+        if str(owner.get("kind") or "") == "nuclide" and owner.get("shared"):
+            score = float(owner.get("score") or 0.0)
+            stronger = 0
+            for _na, lab in list(owner.get("shared") or []):
+                for other in all_owners:
+                    if (str(other.get("label") or "") == lab
+                            and str(other.get("kind") or "") == "nuclide"
+                            and float(other.get("score") or 0.0) > score):
+                        stronger += 1
+                        break
+            if stronger >= 2:
+                continue
+        kept.append(owner)
+    return kept
 
 
 def auto_detect_peak_colours(data: Dict[str, object]) -> Dict[str, str]:
@@ -13322,6 +13561,8 @@ def auto_detect_peak_colours(data: Dict[str, object]) -> Dict[str, str]:
         if not colour:
             continue
         for sig in list(owner.get("signals") or []):
+            if sig.get("shared_with"):
+                continue  # gehoert dem staerkeren Traeger - der zeigt es hier
             na = str(sig.get("na") or "")
             if na:
                 colours[na] = colour
@@ -13363,6 +13604,8 @@ def auto_detect_plot_marks(
             continue
         kind = str(owner.get("kind") or "")
         for sig in list(owner.get("signals") or []):
+            if sig.get("shared_with"):
+                continue  # gehoert dem staerkeren Traeger - dessen Marke steht hier
             na = str(sig.get("na") or "")
             if na:
                 peak_owner[na] = label
@@ -13565,7 +13808,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--smooth", type=float, default=None,
                         help="moving average over the net counts, e.g. 3 or 30. Applied exactly once; the internal extra smoothing is then skipped.")
     parser.add_argument("--nuclide", default=None,
-                        help="radionuclide given directly, e.g. Cs137, K40, Co60, Kr85, La138, Lu176, Tl208. Several separated by commas: --nuclide K40,Cs137. Role per nuclide with a colon: K40:full (peak search + ROI + calibration anchor, default without a decay chain), Cs137:roi (peak search + ROI, but no calibration anchor), Bi214:overlay (marking only, without peak search, ROI or anchor; default when a decay chain is selected).")
+                        help="radionuclide given directly, e.g. Cs137, K40, Co60, Kr85, La138, Lu176, Tl208. Several separated by commas: --nuclide K40,Cs137. Role per nuclide with a colon: K40:full (peak search + ROI + calibration anchor, default without a decay chain), Cs137:roi (peak search + ROI, but no calibration anchor), K40:anchor (calibration anchor only - peak search feeds the axis fit, but no ROI/FWHM evaluation), Bi214:overlay (marking only, without peak search, ROI or anchor; default when a decay chain is selected).")
     parser.add_argument("--chain", action="append", default=None,
                         help="decay chain given directly, can be repeated. Variant optional with a colon, e.g. --chain U238:chem-sptd or --chain U238:sec. Chain lines are marked as overlay, without peak search/ROI/calibration.")
     parser.add_argument("--no-prompt", action="store_true",
@@ -15232,7 +15475,8 @@ def main() -> None:
     key = nuclide_keys[0] if nuclide_keys else None
 
     def role_of(nk: str) -> str:
-        """Wirksame Rolle eines gewaehlten Einzelnuklids (full / roi / overlay)."""
+        """Wirksame Rolle eines gewaehlten Einzelnuklids (full / roi / anchor /
+        overlay)."""
         return nuclide_role(nk, nuclide_roles, bool(chain_specs))
 
     def nuclide_role_groups() -> Dict[str, List[str]]:
@@ -15312,6 +15556,35 @@ def main() -> None:
                 (float(e), nuclide_line_label(nk, e), nk, nk_role)
                 for e in NUCLIDES[nk]
             )
+            # Roentgen-Beigabe (NUCLIDE_XRAY_SUPPLEMENTS): zu einem gewaehlten
+            # Nuklid gehoert seine charakteristische Roentgenstrahlung. Die
+            # Linien eines Rontgen-Komplexes sind im Detektor nicht aufloesbar -
+            # es wird EIN Signal gesucht, naamlich die staerkste Linie des
+            # Komplexes (bei Lu176 die 56,0-keV-K-Linie). Nutzer-Vereinbarung
+            # 11.12.2026: nur EIN Roentgen-Signal bei ca. 56 keV, nicht die
+            # vier Einzel-Linien (das ergab zuvor drei ueberlagerte Marker).
+            supp = NUCLIDE_XRAY_SUPPLEMENTS.get(nk)
+            if supp and supp in NUCLIDES:
+                supp_role = role_of(nk)
+                base_energies = [float(e) for e in NUCLIDES[nk]]
+
+                def _free(e: float) -> bool:
+                    return not any(abs(float(e) - be) < 0.5 for be in base_energies)
+
+                relamp = NUCLIDE_RELAMP.get(supp) or []
+                cand = [(float(e), float(a)) for e, a in relamp if _free(e)]
+                if not cand:
+                    cand = [(float(e), 0.0) for e in NUCLIDES[supp] if _free(e)]
+                if cand:
+                    # Das EIN Signal = die staerkste Linie des Komplexes (bei
+                    # Lu176 die 55,96-keV-K-Linie, "ca. 56 keV" - Nutzer-
+                    # Vereinbarung 11.12.2026). Unter der ueblichen GUI-Gueltung
+                    # (Glaettung 45) findet die Mehrfach-Suche den Komplex-Bueffel
+                    # an dieser Linie; fruehere vier Einzel-Marker waren zu viel.
+                    e_one = max(cand, key=lambda t: t[1])[0]
+                    expected.append(
+                        (e_one, nuclide_line_label(supp, e_one), supp, supp_role)
+                    )
         if args.search_energy:
             expected.extend(
                 (float(e), f"manuell {float(e):.1f} keV", None, None)
@@ -15354,18 +15627,20 @@ def main() -> None:
                     )
                 )
                 if not chain_specs and not any(
-                    role_of(nk) == NUCLIDE_ROLE_FULL for nk in nuclide_keys
+                    role_of(nk) in (NUCLIDE_ROLE_FULL, NUCLIDE_ROLE_ANCHOR)
+                    for nk in nuclide_keys
                 ):
                     print(
                         "No calibration was chosen from the single nuclides: the "
                         "energy axis stays unchanged (scoring and overlay on the raw axis)."
                     )
                 if chain_specs and not any(
-                    role_of(nk) == NUCLIDE_ROLE_FULL for nk in nuclide_keys
+                    role_of(nk) in (NUCLIDE_ROLE_FULL, NUCLIDE_ROLE_ANCHOR)
+                    for nk in nuclide_keys
                 ):
                     print(
                         "Single nuclides with a chosen decay chain: no fit anchor "
-                        "for the chain calibration (extra anchors: role 'full')."
+                        "for the chain calibration (extra anchors: roles 'full'/'anchor')."
                     )
             for e, label, nk, line_role in unique_expected:
                 if nk is not None and line_role == NUCLIDE_ROLE_OVERLAY:
@@ -15379,6 +15654,8 @@ def main() -> None:
                 result = find_local_peak_scaled(
                     energies, search_ys, e, args, search_smooth,
                     resolution, multi_scale=True, raw_ys=nets,
+                    max_drift_fwhm=(XRAY_COMPLEX_MAX_DRIFT_FWHM
+                                    if nk in XRAY_SUPPLEMENT_KEYS else None),
                 )
                 if result is None:
                     result = make_annotation(x=e, label=label, nuclide_key=nk)
@@ -15387,8 +15664,18 @@ def main() -> None:
                 result["expected_energy"] = e
                 result["nuclide_key"] = nk
                 result["rel_amp"] = rel_amp_for(nk, e)
-                if nk is not None and line_role != NUCLIDE_ROLE_FULL:
+                if nk is not None and line_role not in (NUCLIDE_ROLE_FULL,
+                                                        NUCLIDE_ROLE_ANCHOR):
                     result["no_calib"] = True
+                if nk in XRAY_SUPPLEMENT_KEYS:
+                    # Nutzer-Vereinbarung 12.12.2026: der X-R-Komplex-Zentroid ist
+                    # BELEG, kein Achsen-Bezug - die Kalibrierung bleibt von ihm
+                    # unberuehrt (er schiebt auch nicht den Anker-Cluster).
+                    result["no_calib"] = True
+                if nk is not None and line_role == NUCLIDE_ROLE_ANCHOR:
+                    # Nur-Achsenanker: keine ROI/FWHM-Auswertung (roi.csv,
+                    # ROI-Tabelle und Peak-Protokoll lassen diese Linien aus).
+                    result["calib_only"] = True
                 annotations.append(result)
         elif not annotations:
             # Auto Detect did its own peak census (its NA marks are added further
@@ -15476,6 +15763,12 @@ def main() -> None:
                                          resolution, multi_scale=True, raw_ys=nets)
                     for a in annotations
                 ]
+
+    # Nutzer-Regel 12.12.2026: Vorkalibrierte Achse/Annotationen fuer die
+    # ungefittete Seite - fuer Einzelnuklide wie fuer Ketten.
+    pre_calib_energies: Optional[List[float]] = None
+    pre_calib_annotations: Optional[List[Dict[str, object]]] = None
+    manual_axis_applied = False
 
     # --- KALIBRIERUNG (Offset oder Achsenkurve) ---
     calibration_offset = 0.0
@@ -15608,6 +15901,12 @@ def main() -> None:
                 for lab, x, off in far_off
             ))
 
+        # Nutzer-Regel 12.12.2026: die ungefittete Seite zeigt die Achse VOR
+        # dieser Korrektur (wie bei den Ketten) - Literatur-Linien gestrichelt
+        # an ihrer Position, Signalamarking am gemessenen Peak.
+        manual_axis_applied = True
+        pre_calib_energies = list(energies)
+        pre_calib_annotations = [dict(a) for a in annotations]
         # Energieachse korrigieren; Counts bleiben unverändert. Eine Kurve
         # aendert die Reihenfolge nicht, es wird NICHT erneut geglaettet.
         if coef is not None:
@@ -15641,8 +15940,6 @@ def main() -> None:
     # Nutzt dieselbe (geglaettete) Netto-Serie wie Peak-Suche/Plot: search_ys.
     chain_calib: Optional[Dict[str, object]] = None
     calib_warning: Optional[str] = None
-    pre_calib_energies: Optional[List[float]] = None
-    pre_calib_annotations: Optional[List[Dict[str, object]]] = None
     foreign_peaks: List[Dict[str, object]] = []
     # V0.21: die Meldung der fremden Peaks wird zurueckgehalten und erst nach dem
     # Compton-Muster gemacht (see report_foreign_peaks_* below).
@@ -15771,7 +16068,8 @@ def main() -> None:
         aux_lines: List[Tuple[str, float, float]] = []
         aux_nuclide_keys = (
             list(nuclide_keys) if args.nuclide_anchors
-            else [nk for nk in nuclide_keys if role_of(nk) == NUCLIDE_ROLE_FULL]
+            else [nk for nk in nuclide_keys
+                  if role_of(nk) in (NUCLIDE_ROLE_FULL, NUCLIDE_ROLE_ANCHOR)]
         )
         if aux_nuclide_keys:
             for nk in aux_nuclide_keys:
@@ -17063,13 +17361,25 @@ def main() -> None:
         for a in annotations:
             if a.get("auto_mark"):
                 continue
+            if a.get("calib_only"):
+                # Nur-Achsenanker (Rolle 'anchor'): Peak-Suche stuetzt die
+                # Kalibrierung, aber es gibt keine ROI/FWHM-Auswertung.
+                continue
             add_roi_fields(a, energies, counts, analysis_ys, args, x_unit,
                            foot_smoothing=foot_smoothing_eff)
 
         print()
         print("Peak search / peak marking:")
         for a in annotations:
-            if a.get("overlay"):
+            if a.get("calib_only"):
+                # Rolle 'anchor': Peak-Suche stuetzt nur die Kalibrierung, keine
+                # ROI/FWHM-Auswertung - deshalb keine Messzeile hier.
+                if str(a.get("nuclide_key") or "") in XRAY_SUPPLEMENT_KEYS:
+                    msg = (f"  {a['label']}: X-ray evidence line "
+                           "(no axis role, no ROI/FWHM evaluation)")
+                else:
+                    msg = f"  {a['label']}: calibration anchor (no ROI/FWHM evaluation)"
+            elif a.get("overlay"):
                 msg = f"  {a['label']}: overlay mark (no peak search)"
             elif a.get("nuclide_mark"):
                 # Marke steht auf der Nominalenergie; die Auskunft sagt, ob
@@ -17131,9 +17441,11 @@ def main() -> None:
                     )
 
             extras: List[str] = []
-            if a.get("detected"):
+            if a.get("detected") and not a.get("calib_only"):
                 # ROI- und FWHM-Angaben hoeren zu einem als Peak erkannten
-                # Signal. Bei Erwartungsmarkierungen (kein Signal) entfallen sie.
+                # Signal. Bei Erwartungsmarkierungen (kein Signal) entfallen sie;
+                # bei Nur-Achsenankern (Rolle 'anchor') ebenfalls - dort gibt es
+                # bewusst keine ROI/FWHM-Auswertung.
                 if a.get("roi_counts") is not None:
                     try:
                         extras.append(f"ROI={int(round(float(a['roi_counts'])))}")
@@ -17313,7 +17625,7 @@ def main() -> None:
         calib_attempted = pre_calib_energies is not None
         if calib_attempted and not args.no_calib_plot:
             unfitted_title = base_title + "  [unfitted: overlay at literature energies]"
-            if chain_calib is None:
+            if chain_calib is None and not manual_axis_applied:
                 unfitted_title = base_title + "  [unfitted: chain calibration not applied]"
             jobs.append({
                 "stem": f"{plot_stem}_unfitted",
@@ -17328,11 +17640,14 @@ def main() -> None:
 
         # b) Hauptplot. Wenn die Kalibrierung versucht, aber verworfen wurde,
         #    ist er identisch mit (a) -> doppelten Plot vermeiden.
-        if not (calib_attempted and chain_calib is None and not args.no_calib_plot):
-            main_stem = f"{plot_stem}_fitted" if chain_calib else plot_stem
+        if not (calib_attempted and chain_calib is None
+                and not manual_axis_applied and not args.no_calib_plot):
+            main_stem = (f"{plot_stem}_fitted"
+                         if (chain_calib or manual_axis_applied) else plot_stem)
             main_title = base_title + fitted_suffix
-            main_badge: Optional[str] = "fitted" if chain_calib else (
-                "unfitted" if (chain_specs and do_annotation) else None
+            main_badge: Optional[str] = (
+                "fitted" if (chain_calib or manual_axis_applied) else
+                ("unfitted" if (chain_specs and do_annotation) else None)
             )
             jobs.append({
                 "stem": main_stem,
@@ -17354,7 +17669,8 @@ def main() -> None:
             fe, fn, fa = fr
             # Zoom-Plots nutzen dieselbe Achse wie der Hauptplot -> gleiches Label,
             # aber weiterhin ohne Score-Tabelle.
-            zoom_badge = "fitted" if chain_calib else ("unfitted" if calib_attempted else None)
+            zoom_badge = ("fitted" if (chain_calib or manual_axis_applied)
+                          else ("unfitted" if calib_attempted else None))
             zoom_suffix = f"  [Zoom {lo:g}-{hi:g} {x_unit}]"
             if chain_calib:
                 zoom_suffix += "  [fitted]"
@@ -17428,6 +17744,7 @@ def main() -> None:
                 badge=job.get("badge"),
                 warning=job.get("warning"),
                 y_log=bool(job.get("y_log")),
+                unfitted=bool(job.get("kind") == "unfitted"),
             )
             # V0.17: Auto Detect summary on the main (full-range) plot page only
             if auto_info is not None and job.get("kind") == "main":

@@ -1181,7 +1181,7 @@ NUCLIDE_SCHEMES: Dict[str, Dict[str, object]] = {
             "levels": [("g", 0.0, "-", None, True)],
             "branches": [], "gammas": [],
         }],
-        "note": 'Not a nuclide: K X rays of lutetium (Kalpha 54.8-56.0, Kbeta 62.7-64.8 keV), produced by internal conversion in the Lu176 decay. No decay scheme possible for this.',
+        "note": 'Not a nuclide: K X rays of lutetium, produced by internal conversion in the Lu176 decay. Evaluated as ONE X-ray line at 63.0 keV (user instruction 12.12.2026, matches the reference software Interspec and the unresolved K-complex at ~63-65 keV; the old Kalpha 54.8-56.0 / Kbeta 62.7-64.8 decomposition is kept as comment only). No decay scheme possible for this.',
         "review": False,
         "no_scheme": True,
     },

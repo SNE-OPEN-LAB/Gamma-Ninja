@@ -99,11 +99,15 @@ row and the Auto Detect button:
 
   3 Single nuclides (multi-select)
      Click the nuclides you want, Ctrl/Shift-click for several ones.
-     Section 3b gives each selected nuclide its role:
-        ROI/FWHM   peak search here, peak area and width in the table and
-                   in roi.csv
-        calibrate  its found peaks may shift the energy axis
-        overlay    lines in the plot only, no evaluation
+     Section 3b gives each selected nuclide its role (the two tick boxes
+     "calibrate" and "ROI/FWHM" are independent):
+        calibrate only   its found peaks may shift the energy axis, but there
+                         is no ROI/FWHM evaluation (no roi.csv / table row)
+        ROI/FWHM         peak search here, peak area and width in the table
+                         and in roi.csv (does not move the axis on its own)
+        calibrate + ROI  peak search, area/width in the table and in roi.csv,
+                         and the peaks may shift the energy axis
+        neither          lines in the plot only, no evaluation (overlay)
      Without a chain, only a nuclide that says "calibrate" moves the axis.
 
   4 Smoothing (--smooth)
@@ -178,11 +182,16 @@ row and the Auto Detect button:
      its own window and you decide signal by signal what it is. Nothing is
      assigned or fitted automatically.
 
-     Look around: pan with the right mouse button (drag), zoom with the
-     wheel, "Reset view" restores the view, "Reset calibration" drops the
-     axis fit and all calibration anchors (the marks stay). The window
+     Look around: pan with the right or middle mouse button (drag), zoom
+     with the wheel, "Reset view" restores the view, "Reset calibration"
+     drops the axis fit and all calibration anchors (the marks stay). The
+     wheel zooms freely along the energy axis; the counts axis follows the
+     signals of the current view on every zoom and on every pan, so strong
+     signals are never cut off or left outside the window. The window
      starts as a normal window ("Full screen" checkbox toggles full screen);
-     the "Log y-axis" checkbox keeps weak lines visible next to a strong one.
+     the "Log y-axis" checkbox keeps weak lines visible next to a strong
+     one (the log pages of the PDF carry no bands, no FWHM and no
+     amplitude bars - the numbers stay in the table).
 
      Hover: a small info box follows the cursor - the energy at the cursor
      and the likely nuclides with a score (0-100). A member of a decay
@@ -192,15 +201,32 @@ row and the Auto Detect button:
      line - tick where a peak stands, dash where the line has no peak in
      this spectrum.
 
-     Left click: marks the signal ("NA1", "NA2", ...) and opens the
-     selection box. Pick one of the proposed nuclides - a scrollable list
-     of every nuclide whose line falls inside the match window, each with
-     its score - or type a name in as an override (the line list of that
-     nuclide appears, e.g. for Bi214 the 609.3 keV line). "keep NA / no
-     selection" leaves the mark unassigned. A mark can carry "ROI +
-     FWHM": it is then drawn like the manual overlay mode (red area, FWHM
-     line, triangle at the tip) and the table adds FWHM and ROI counts.
-     Every mark can be clicked again later: assign, delete, calibrate.
+     Double-click: sets a new mark ("NA1", "NA2", ...) on free spectrum,
+     or reopens the selection box of an existing mark. While a mark's box
+     is open the mark wears an orange ring around its dot. In the box pick
+     one of the proposed nuclides - a scrollable list of every nuclide
+     whose line falls inside the match window, each with its score - or
+     type a name in as an override (the line list of that nuclide appears,
+     e.g. for Bi214 the 609.3 keV line). "keep NA / no selection" leaves
+     the mark unassigned. A mark can carry "ROI + FWHM": it is then drawn
+     like the manual overlay mode and the table adds FWHM and ROI counts.
+     Picking a nuclide with several lines briefly shows its other lines as
+     dashed hint lines in their own colour and resets the view so all of
+     them are visible; the hints disappear when the box closes.
+     - Press and hold the left button and drag over free spectrum: the
+       selection box (rubber band). On release every mark whose dot sits
+       inside the rectangle is selected and the selection info window
+       opens: one row per mark (nuclide, literature line, position, delta
+       to the literature value) with the buttons "Done" (close, clear
+       selection) and "Delete" (remove all selected marks at once; the
+       axis is re-fitted from the remaining anchors or back to raw).
+     - Drag a mark (press on it, move, release) to move it - FWHM and ROI
+       are recomputed at the new position; arrow keys Left/Right nudge the
+       mark of the open selection box by one pixel, Shift+arrow by ten.
+     - The selection box and the selection info window are movable: grab
+       any text or frame area (cursor turns into the move handle) and drag
+       it aside - lists and buttons keep their own function.
+     Every mark can be edited again later: assign, delete, calibrate.
 
      Calibrate: a calibrated mark becomes an anchor, marked with a green
      ring. One anchor shifts the axis as a constant offset, two as a

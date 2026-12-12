@@ -161,7 +161,9 @@ requirements.txt  LICENSE   install list, license
 ## Menus and settings in short
 
 1 spectra in `INPUT` · 2 decay chain (overlay + calibration) · 3 single
-nuclides with a role each (ROI/FWHM, calibrate, overlay) · 4 smoothing ·
+nuclides with a role each (ROI/FWHM, calibrate - both tick boxes independent,
+calibrate alone = axis anchor without ROI/FWHM - or neither = overlay) ·
+4 smoothing ·
 5 plot ranges and log views · 6 Compton pattern analysis.
 Below section 1 the **Analysis Options** box holds the three ways to read a
 spectrum: **Auto Detect**, **Manual Overlay** (the old "Run analysis") and
@@ -189,13 +191,34 @@ and the app writes a report of what you found.
    signal the fellow signals of the series are marked in the spectrum, and
    the box lists the whole matched chain line by line - tick where a peak
    stands, dash where the line has no peak in this spectrum.
-3. **Left click marks a signal** (NA1, NA2, ...) and opens the selection
-   box: pick one of the proposed nuclides (a scrollable list of every
-   nuclide whose line falls inside the match window, each with its score),
-   type a name in as an override (its line list appears), switch the mark to
-   "ROI + FWHM" (it is drawn like the manual overlay mode and the table adds
-   FWHM and ROI counts), or "keep NA / no selection". Every mark can be
-   clicked again later: assign, delete, calibrate.
+3. **Double-click marks a signal** (NA1, NA2, ...): a double-click on free
+   spectrum creates a new mark and opens the selection box; a double-click
+   on an existing mark reopens its box (assign, delete, calibrate). The box
+   lists the proposed nuclides (a scrollable list of every nuclide whose
+   line falls inside the match window, each with its score), accepts a typed
+   name as an override (its line list appears), switches the mark to
+   "ROI + FWHM" (drawn like the manual overlay mode, table adds FWHM and
+   ROI counts) or "keep NA / no selection". While a mark's box is open the
+   mark wears an **orange ring** around its dot, so you always see which
+   mark the box belongs to.
+   - **Press and hold the left button and drag over free spectrum: the
+     selection box (rubber band).** On release, every mark whose dot sits
+     inside the rectangle is selected and the **selection info window**
+     opens: one row per mark (nuclide, literature line, position and the
+     delta to the literature value), plus two buttons - **"Done"** closes
+     the window and clears the selection, **"Delete"** removes all selected
+     marks at once (the axis is then re-fitted from the remaining
+     calibration anchors, or back to the raw axis).
+   - **Drag a mark** (press on it, move, release) to move it - FWHM and ROI
+     are recomputed at the new position; **arrow keys ←/→ nudge** the mark
+     of the open selection box by one pixel, **Shift+arrow** by ten.
+   - The selection box and the selection info window are **movable**: grab
+     any text or frame area of a window (cursor turns into the move
+     handle) and drag it aside - lists and buttons keep their own function.
+   - Picking a nuclide with several lines in the selection box briefly shows
+     its other lines as dashed hint lines in their own colour, and the view
+     resets so all of them are visible; the hints disappear when the box
+     closes.
 4. **Calibrate the axis** - a calibrated mark becomes an anchor, marked with
    a green ring: one anchor shifts the axis as a constant offset, two fit a
    straight line, three or more a polynomial; deleting an anchor falls back
@@ -291,7 +314,7 @@ one line up with a thin leader to its peak.
 Everything the program says is English at the source: the log, the peak and
 calibration notes, the Compton findings, the Auto Detect tables, the `--help`
 text and the PDF report pages. German only remains in user input synonyms
-(`none` / `keine`, roles `full` / `roi` / `overlay` ...). The window opens in
+(`none` / `keine`, roles `full` / `roi` / `anchor` / `overlay` ...). The window opens in
 **dark mode**; untick "Dark output" in section 6 for white output (saved in
 `gui/gui_settings.json`).
 

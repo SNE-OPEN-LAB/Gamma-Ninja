@@ -346,6 +346,28 @@ def cutout_logo(image: "Image.Image") -> "Image.Image":
 
 SMOOTH_CHOICES: List[Optional[int]] = [5, 15, 30, 45, 60, 120]
 DEFAULT_SMOOTH: Optional[int] = 30
+
+# Nutzer-Regel 12.12.2026: eigene Farbe fuer die Geschwister-Linien-Hinweise im
+# interaktiven Modus (uebrige Linien des gewaehlten Nuklids, nur solange das
+# Auswahlfenster offen ist). Fuchsia - unverkennbar zu allen Palette-Farben.
+INTERACTIVE_HINT_COLOR = "#d946ef"
+
+
+def _ibox_trace(msg: str) -> None:
+    """Nutzer-Hilfe 12.12.: Diagnose-Trace fuer die interaktiven Gesten -
+    schreibt jede Press/Motion/Release-Entscheidung in gui/box_debug.log,
+    damit ein nicht sichtbares Auswahl-Rechteck eingegrenzt werden kann."""
+    try:
+        import os
+        import time
+        if not os.environ.get("GAMMA_IBOX_DEBUG"):
+            return   # Diagnose-Trace nur mit gesetzter Umgebung veroeffentlicht
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "box_debug.log")
+        with open(p, "a") as fh:
+            fh.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+    except OSError:
+        pass
 DEFAULT_RANGES: List[Tuple[float, float]] = [(0.0, 1000.0), (1000.0, 2000.0), (2000.0, 3000.0)]
 MAX_LOG_CHARS = 120_000
 
@@ -357,13 +379,15 @@ SINGLE_NUCLIDE_EXCLUDE = ("th232", "u238")
 REFERENCE_TAGS = {"lux": "Lu K X-rays"}
 
 # What the engine does with every nuclide selected in section 3 (panel "3b").
-#   full    : peak search + ROI/FWHM, and its peaks correct the energy axis
-#   roi     : peak search + ROI/FWHM, but the axis is NOT calibrated with it
-#   overlay : the lines are only drawn as an overlay (no peak search, no ROI)
+# The two tick boxes 'calibrate' and 'ROI/FWHM' map onto four engine roles:
+#   full    : calibrate + ROI/FWHM  (peak search, ROI/FWHM, peaks correct axis)
+#   anchor  : calibrate only        (peak search feeds the axis fit, NO ROI/FWHM)
+#   roi     : ROI/FWHM only         (peak search + ROI/FWHM, axis NOT calibrated)
+#   overlay : neither               (lines drawn only, no peak search, no ROI)
 # Default without a decay chain: full. With a decay chain: overlay (the chain
-# calibrates the axis). A nuclide only calibrates when ROI/FWHM is on too -
-# an anchor needs a measured peak.
-NUCLIDE_ROLE_CHOICES = ("full", "roi", "overlay")
+# calibrates the axis). 'calibrate' and 'ROI/FWHM' are independent (user request
+# 11.12.2026): a nuclide can calibrate the axis without any ROI/FWHM evaluation.
+NUCLIDE_ROLE_CHOICES = ("full", "anchor", "roi", "overlay")
 
 # The two chem-sptd uranium variants may be analysed in one run (chemically separated
 # sample: both series are present, together they anchor the energy axis).
@@ -373,6 +397,7 @@ COMBINE_VARIANT = "chemsptd"
 AUTO_VARIANT_COUNT = 4
 NUCLIDE_ROLE_LABELS_EN = {
     "full": "calibrates + ROI/FWHM",
+    "anchor": "calibration anchor only (no ROI/FWHM)",
     "roi": "ROI/FWHM only",
     "overlay": "overlay only",
 }
@@ -944,10 +969,13 @@ class GammaGui:
         ttk.Label(
             opts,
             text=("Interactive Mode: the net spectrum in a window with pan and zoom - "
-                  "hover shows the likely nuclides with a score, a left click marks the "
-                  "signal (NA1, NA2, ...), you assign a candidate or type one in, and "
-                  "calibrate on the signal. The window's 'Smooth' box (top bar) and "
-                  "section 5 shape the PDF report - section 4 does not apply here."),
+                  "hover shows the likely nuclides with a score. A LEFT DOUBLE-CLICK "
+                  "sets a new mark on free spectrum or opens the editor for an existing "
+                  "one (NA1, NA2, ...): assign a candidate or type one in, calibrate on "
+                  "the signal. A left PRESS-AND-HOLD drag draws the selection box over "
+                  "several marks (info window with Done/Delete); dragging a mark moves "
+                  "it. The window's 'Smooth' box (top bar) and section 5 shape the PDF "
+                  "report - section 4 does not apply here."),
             wraplength=390, foreground="#555555", justify="left").pack(
             anchor="w", padx=12, pady=(2, 6))
 
@@ -1047,8 +1075,9 @@ class GammaGui:
             sec3b,
             text=("One row per selected nuclide.\n"
                   "ROI/FWHM: peak search here, peak area and FWHM in the table and in roi.csv.\n"
-                  "calibrate: its found peaks are allowed to shift the energy axis "
-                  "(needs ROI/FWHM - an anchor is a measured peak).\n"
+                  "calibrate: its found peaks are allowed to shift the energy axis. On its own "
+                  "it only feeds the axis fit - no ROI/FWHM evaluation (no roi.csv / table row); "
+                  "tick ROI/FWHM as well to measure area and width too.\n"
                   "Neither: the lines are only drawn as overlay marks, without any evaluation.\n"
                   "remove: this nuclide leaves the selection (Delete key in the list of 3 does "
                   "the same for every highlighted row).\n"
@@ -1866,12 +1895,14 @@ class GammaGui:
         if pair is None:
             return
         calib_var, roi_var = pair
-        if which == "calib" and bool(calib_var.get()) and not bool(roi_var.get()):
-            roi_var.set(True)          # an anchor is a measured peak
-        if which == "roi" and not bool(roi_var.get()):
-            calib_var.set(False)
+        # 'calibrate' and 'ROI/FWHM' are independent (user request 11.12.2026):
+        # calibrate alone = engine role 'anchor' (peaks feed the axis fit, but no
+        # ROI/FWHM evaluation); calibrate + ROI = 'full'; ROI alone = 'roi';
+        # neither = 'overlay'.
         if bool(calib_var.get()) and bool(roi_var.get()):
             role = "full"
+        elif bool(calib_var.get()):
+            role = "anchor"
         elif bool(roi_var.get()):
             role = "roi"
         else:
@@ -1896,7 +1927,7 @@ class GammaGui:
             self.nuclide_roles_touched.discard(key)
         for key in keys:
             role = self.nuclide_roles[key]
-            calib_var = tk.BooleanVar(value=(role == "full"))
+            calib_var = tk.BooleanVar(value=(role in ("full", "anchor")))
             roi_var = tk.BooleanVar(value=(role in ("full", "roi")))
             self.nuc_role_vars[key] = (calib_var, roi_var)
             row = ttk.Frame(self.nuc_role_frame)
@@ -1954,10 +1985,11 @@ class GammaGui:
         parts = [f"{NUCLIDE_ROLE_LABELS_EN[role]}: " + ", ".join(groups[role])
                  for role in NUCLIDE_ROLE_CHOICES if role in groups]
         text = "   |   ".join(parts)
-        if self.chain_var.get() == "none" and "full" not in groups:
+        calibrates = ("full" in groups) or ("anchor" in groups)
+        if self.chain_var.get() == "none" and not calibrates:
             text += ("\nNo calibration: the spectrum keeps its energy axis exactly as it is "
                      "(peaks and overlays sit on the uncalibrated axis).")
-        if self.chain_var.get() != "none" and "full" not in groups:
+        if self.chain_var.get() != "none" and not calibrates:
             text += "\nCalibration comes from the decay chain alone; the nuclides add no anchor."
         self.nuc_role_status.configure(text=text)
 
@@ -2213,6 +2245,12 @@ class GammaGui:
         if nuclides:
             # Role per nuclide, as chosen in 3b: 'k40:full', 'cs137:roi', 'bi214:overlay'.
             argv += ["--nuclide", ",".join(f"{k}:{self._nuclide_role(k)}" for k in nuclides)]
+        if not auto_mode:
+            # Manual Overlay: the plot shows exactly what sections 2/3/3b define
+            # (plus the range/smoothing/Compton settings) - no automatic 'NA1 - ...'
+            # foreign-peak marks on top (user report 11.12.2026: they read as
+            # auto-detect running along with the manual run).
+            argv.append("--no-foreign-report")
         smooth = self.smooth_var.get()
         if smooth != "none":
             argv += ["--smooth", smooth]
@@ -2345,6 +2383,11 @@ class GammaGui:
         self.auto_button.configure(state="disabled")
         self.status_var.set("Interactive report writing ...")
         self.run_started = time.time()
+        # Werte, die der Worker-Thread braucht, werden hier kopiert (Tk darf
+        # nur hier genutzt werden) - wie im regulären Lauf: das Logo-Stempel
+        # folgt damit der Benutzereinstellung auch im interaktiven Report.
+        self.pdf_logo_active = bool(self.pdf_logo_var.get()) and self._logo_available()
+        self.logo_dark_output = bool(self.dark_var.get())
         self._append_log("Run: " + " ".join(argv))
         self.worker = threading.Thread(target=self._run_engine, args=(argv,),
                                        daemon=True)
@@ -3325,6 +3368,29 @@ class InteractiveModeWindow:
         self.x1 = self.energies[-1] if self.energies else 1.0
         self.ibox: Optional[tk.Frame] = None      # V0.23.3: embedded panel
         self.box: Optional[tk.Frame] = None       # (place over the plot)
+        # Nutzer-Regel 12.12.2026: Geschwister-Linien-Hinweis (key + gewaehlte
+        # Linie); None = keine Hinweise. Leben nur solange das Auswahlfenster
+        # offen ist (pick setzt, close_panel/_open_selectbox loeschen).
+        self._hint: Optional[Dict[str, object]] = None
+        # Nutzer-Regel 12.12.2026: Griff-Offset fuer das verschiebbare
+        # Auswahlfenster (None = nicht am Ziehen).
+        self._panel_drag: Optional[Tuple[int, int]] = None
+        # Nutzer-Regel 12.12.2026: Drag-Griff (Linkstaste) auf Markierung und
+        # die Markierung des offenen Auswahlfensters (Pfeiltasten).
+        self._drag_mark: Optional[Dict[str, object]] = None
+        self._drag_start: Tuple[float, float] = (0.0, 0.0)
+        self._drag_moved = False
+        self._panel_mark: Optional[Dict[str, object]] = None
+        # Nutzer-Regel 12.12.2026: rubber-band-Auswahl: _pending armiert den
+        # Press auf freier Flaeche, _box das Auf-Zieh-Rechteck, _selected_marks
+        # die Auswahl (orangener Ring in redraw).
+        self._pending: Optional[Tuple[float, float, float]] = None
+        self._box: Optional[Tuple[float, float, float, float]] = None
+        self._box_origin: Optional[Tuple[float, float]] = None
+        self._selected_marks: List[Dict[str, object]] = []
+        # Nutzer-Regel 12.12.2026: Info-Fenster der Mehrfachauswahl.
+        self.multi_win: Optional[tk.Frame] = None
+        self._multi_marks: List[Dict[str, object]] = []
         self._pan = None
         self._cross: List[int] = []
         self._mark_items: Dict[int, Dict[str, object]] = {}
@@ -3367,10 +3433,15 @@ class InteractiveModeWindow:
 
         self.canvas = tk.Canvas(self.top, highlightthickness=0, cursor="crosshair")
         self.canvas.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        # Nutzer-Regel 12.12.2026: Canvas fokussierbar, damit ein Klick auf
+        # das Spektrum die Pfeiltasten-Justierung traeft (Tastaturen laufen
+        # ueber die Bindtags bis zum Top-Level).
+        self.canvas.configure(takefocus=True)
         self.canvas.bind("<Configure>", self._on_configure)
         self.canvas.bind("<Motion>", self._on_motion)
         self.canvas.bind("<Leave>", self._on_leave)
         self.canvas.bind("<Button-1>", self._on_click)
+        self.canvas.bind("<Double-Button-1>", self._on_double)
         self._apply_fullscreen()   # starts as a normal (2/3-of-screen) window; full screen only via the checkbox
         for btn in ("<ButtonPress-2>", "<ButtonPress-3>"):
             self.canvas.bind(btn, self._pan_press)
@@ -3378,6 +3449,18 @@ class InteractiveModeWindow:
             self.canvas.bind(btn, self._pan_move)
         for btn in ("<ButtonRelease-2>", "<ButtonRelease-3>"):
             self.canvas.bind(btn, self._pan_release)
+        # Nutzer-Regel 12.12.2026: Markierung per Linkstaste-Drag verschieben
+        # (Schwelle 4 px: darunter oeffnet Release das Auswahlfenster wie
+        # bisher, darueber wandert die Markierung); Pfeiltasten justieren die
+        # Markierung des offenen Panels (Shift = 10x). Die Top-Level-Bindtags
+        # fangen die Tasten bei Fokus auf Knopf/Canvas; Entry und Listbox
+        # behalten ihre eigenen Pfeiltasten (Vorrang vor dem Top-Level).
+        self.canvas.bind("<B1-Motion>", self._mark_drag_move)
+        self.canvas.bind("<ButtonRelease-1>", self._mark_drag_release)
+        for _keys, _d in (("<Key-Left>", -1.0), ("<Key-Right>", 1.0),
+                          ("<Shift-Key-Left>", -10.0),
+                          ("<Shift-Key-Right>", 10.0)):
+            self.top.bind(_keys, lambda ev, d=_d: self._nudge_mark(d))
         self.canvas.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<Button-4>", lambda e: self._on_wheel(e, up=True))
         self.canvas.bind("<Button-5>", lambda e: self._on_wheel(e, up=False))
@@ -3665,6 +3748,27 @@ class InteractiveModeWindow:
         self._X, self._Y = X, Y
         c.create_rectangle(ml, mt, W - mr, H - mb, outline=pal["grid"])
 
+        # Nutzer-Regel 12.12.2026: Geschwister-Linien-Hinweise - die uebrigen
+        # Linien des gewaehlten Nuklids in eigener Farbe (gestrichelt, mit
+        # Energielabel), nur im aktuellen Blickfenster; verschwinden mit dem
+        # Auswahlfenster (self._hint wird dann zurueckgesetzt).
+        _hint = self._hint
+        if _hint:
+            _hk = str(_hint.get("key") or "")
+            _hl = _hint.get("line")
+            for _le, _amp in (self.engine.interactive_nuclide_lines(_hk) or []):
+                _le = float(_le)
+                if _hl is not None and abs(_le - float(_hl)) <= 0.01:
+                    continue
+                if not (x0 - 1e-9 <= _le <= x1 + 1e-9):
+                    continue
+                _hx = X(_le)
+                c.create_line(_hx, mt, _hx, H - mb,
+                              fill=INTERACTIVE_HINT_COLOR, width=1, dash=(4, 3))
+                c.create_text(_hx + 4, mt + 10, text=f"{_le:.1f} keV",
+                              fill=INTERACTIVE_HINT_COLOR, anchor="w",
+                              font=("Helvetica", 8))
+
         # faint background grid (white room): nice steps that follow pan and
         # zoom. Horizontal: the counts ladder from the visible maximum
         # (<=100 -> 10er, 100-500 -> 100er, 500-1000 -> 200er, ...); vertical:
@@ -3758,11 +3862,24 @@ class InteractiveModeWindow:
                 it_ring = c.create_oval(px - 8, py - 8, px + 8, py + 8,
                                         outline=pal["cal"], width=2)
                 self._mark_items[it_ring] = m
+            # Nutzer-Regel 12.12.2026: orangener Ring um den orangenen Punkt =
+            # Markierung ist ausgewaehlt (Auswahlfenster offen oder Auswahl-Box)
+            if (m is self._panel_mark
+                    or any(s is m for s in self._selected_marks)):
+                c.create_oval(px - 11, py - 11, px + 11, py + 11,
+                              outline=pal["na"], width=2)
             lbl = (self.engine.nuclide_label(str(m["nuclide"]))
                    if m.get("nuclide") else str(m["na"]))
             it_txt = c.create_text(px, max(mt + 8, py - 16), text=f"{lbl}",
                                    fill=pal["na"], font=("Helvetica", 9, "bold"))
             self._mark_items[it_txt] = m
+
+        if self._box is not None:
+            # Nutzer-Regel 12.12.2026: das Auf-Zieh-Rechteck der Mehrfachauswahl
+            bx0, by0, bx1, by1 = self._box
+            c.create_rectangle(min(bx0, bx1), min(by0, by1),
+                               max(bx0, bx1), max(by0, by1),
+                               outline=pal["na"], width=1, dash=(4, 3))
 
         # legend
         c.create_text(ml + 8, mt + 10, text="NA mark", anchor="w",
@@ -3902,32 +4019,38 @@ class InteractiveModeWindow:
 
     # --- mouse: click / pan / zoom -----------------------------------------
 
-    def _on_click(self, ev) -> None:
-        if self._X is None:
-            return
-        # bulletproof edit hit: the click lands on a DRAWN dot/ring/label of
-        # an existing mark? then edit that mark (no geometry guesswork)
-        m0 = self._mark_at(ev.x, ev.y)
+    def _mark_hit_xy(self, x: float, y: float) -> Optional[Dict[str, object]]:
+        """Hit-Test gegen gezeichnete Marken: Punkt/Ring und Labelzone."""
+        m0 = self._mark_at(x, y)
         if m0 is not None:
-            self._open_selectbox(m0, ev.x_root, ev.y_root)
-            return
-        e = self._px_to_x(ev.x)
-        # existing mark? then edit it - the hit zone covers the dot (and its
-        # calibration ring) AND the label text centred above the dot: a click
-        # on the name must edit the mark, not create a second one
+            return m0
         for m in self.marks:
             cx = float(m["centroid"])
             px = self._X(cx)
-            if abs(px - ev.x) <= 10 and abs(self._Y(self._value_at(cx))
-                                            - ev.y) <= 10:
-                self._open_selectbox(m, ev.x_root, ev.y_root)
-                return
+            if abs(px - x) <= 10 and abs(self._Y(self._value_at(cx)) - y) <= 10:
+                return m
             if self._Y is not None:
                 py = self._Y(self._value_at(cx))
                 lbl_y = max(34.0, py - 16.0)   # label row above the dot
-                if abs(px - ev.x) <= 40 and abs(lbl_y - ev.y) <= 10:
-                    self._open_selectbox(m, ev.x_root, ev.y_root)
-                    return
+                if abs(px - x) <= 40 and abs(lbl_y - y) <= 10:
+                    return m
+        return None
+
+    def _on_double(self, ev) -> None:
+        """Nutzer-Regel 12.12.2026 (Gesten-Umbau): der DOPPELKLICK setzt eine
+        neue Markierung (auf freier Flaeche) oder oeffnet das Auswahlfenster
+        einer vorhandenen (bearbeiten). Der einfache Press-and-Hold zieht
+        stattdessen das Auswahl-Rechteck (-> _on_click/_mark_drag_*)."""
+        if self._X is None:
+            return
+        m0 = self._mark_hit_xy(ev.x, ev.y)
+        self._drag_mark = None
+        self._pending = None
+        if m0 is not None:
+            self._selected_marks = [m0]
+            self._open_selectbox(m0, ev.x_root, ev.y_root)
+            return
+        e = self._px_to_x(ev.x)
         x_raw = self.engine.interactive_invert_fit(
             self.fit, e, self.energies[0], self.energies[-1])
         m = {"na": self._next_na(), "x_raw": x_raw, "nuclide": None,
@@ -3935,7 +4058,129 @@ class InteractiveModeWindow:
              "fwhm": 0.0, "roi": 0.0}
         self.marks.append(m)
         self._recalc()
+        self._selected_marks = [m]
         self._open_selectbox(m, ev.x_root, ev.y_root)
+
+    def _on_click(self, ev) -> None:
+        if self._X is None:
+            return
+        # Press-Handler: auf Marke = Drag-Griff (Verschieben), auf freier
+        # Flaeche = Armierung fuer das Auswahl-Rechteck (Drag > 5 px).
+        m0 = self._mark_hit_xy(ev.x, ev.y)
+        if m0 is not None:
+            # Nutzer-Regel 12.12.2026: Linkstaste auf Markierung = Drag-Griff;
+            # ohne Bewegung oeffnet der Release das Auswahlfenster wie bisher,
+            # mit Bewegung (>4 px) wandert die Markierung mit dem Cursor.
+            self._drag_mark = m0
+            self._drag_start = (float(ev.x), float(ev.y))
+            self._drag_moved = False
+            self._pending = None   # kein Altzustand als Box-Ausloeser
+            _ibox_trace(f"press: drag-mark {m0.get('na')} @ {ev.x:.0f},{ev.y:.0f}")
+            return
+        # Freie Flaeche: der Press armiert nur - Release ohne Bewegung setzt
+        # die Markierung wie bisher, Bewegung ueber 5 px oeffnet das
+        # Auswahl-Rechteck (Nutzer-Regel 12.12.2026: unter Windows wie macOS
+        # identisch, ohne Doppelklick und ohne rechte Maustaste - die bleibt
+        # dem Pan gehoeren).
+        self._hide_infobox()   # sonst verschattet die Hover-Box die Leinwand
+        self._pending = (float(ev.x), float(ev.y), self._px_to_x(ev.x))
+        _ibox_trace(f"press: pending arm @ {ev.x:.0f},{ev.y:.0f}")
+
+    # --- Nutzer-Regel 12.12.2026: Markierung händisch verschieben ----------
+    def _mark_drag_move(self, ev) -> None:
+        if self._X is None:
+            return
+        if self._pending is not None and self._box is None:
+            sx, sy, _e = self._pending
+            if max(abs(ev.x - sx), abs(ev.y - sy)) > 5.0:
+                self._box = (sx, sy, float(ev.x), float(ev.y))
+                self._box_origin = (sx, sy)
+                self._pending = None
+                _ibox_trace(f"motion: BOX START {self._box}")
+        if self._box is not None:
+            # Die Box waechst mit dem Cursor mit (Ecke bleibt am Press-Punkt)
+            ox, oy = self._box_origin or (self._box[0], self._box[1])
+            self._box = (ox, oy, float(ev.x), float(ev.y))
+            self.redraw()
+            return
+        if self._drag_mark is None:
+            return
+        sx, sy = self._drag_start
+        if (not self._drag_moved
+                and max(abs(ev.x - sx), abs(ev.y - sy)) > 4.0):
+            self._drag_moved = True
+        if not self._drag_moved:
+            return
+        e = self._px_to_x(ev.x)
+        self._drag_mark["x_raw"] = self.engine.interactive_invert_fit(
+            self.fit, e, self.energies[0], self.energies[-1])
+        # Nutzer-Regel 12.12.2026: die Zeichnung folgt dem Cursor - centroid
+        # (die Zeichen-Energie) wird beim Drag live mitgesetzt, sonst wandert
+        # die Markierung erst beim Loslassen sichtbar.
+        self._drag_mark["centroid"] = e
+        self.redraw()
+
+    def _mark_drag_release(self, ev) -> None:
+        if self._drag_mark is not None:
+            m = self._drag_mark
+            self._drag_mark = None
+            if self._drag_moved:
+                self._recalc()   # Centroid/FWHM/ROI an neuer Stelle nachziehen
+            # Ruhe-Release auf Marke: nichts - das Bearbeiten kommt per
+            # Doppelklick (Nutzer-Regel 12.12.2026).
+            return
+        if self._box is not None:
+            # Nutzer-Regel 12.12.2026: Auswahl-Box = Mehrfachauswahl aller
+            # Markierungen, deren Punkt im Rechteck sitzt.
+            bx0, by0, bx1, by1 = self._box
+            self._box = None
+            self._box_origin = None
+            lo_x, hi_x = min(bx0, bx1), max(bx0, bx1)
+            lo_y, hi_y = min(by0, by1), max(by0, by1)
+            sel = []
+            for m in self.marks:
+                cx = float(m["centroid"])
+                if not (self.x0 <= cx <= self.x1):
+                    continue
+                if (lo_x <= self._X(cx) <= hi_x
+                        and lo_y <= self._Y(self._value_at(cx)) <= hi_y):
+                    sel.append(m)
+            self._selected_marks = sel
+            _ibox_trace(f"release: box -> {len(sel)} selected")
+            try:
+                self.gui.status_var.set(f"{len(sel)} marks selected")
+            except tk.TclError:
+                pass
+            if sel:
+                # Nutzer-Regel 12.12.2026: Mehrfachauswahl oeffnet das
+                # Info-Fenster (Liste + Done/Delete); ein offenes
+                # Auswahlfenster schliesst dabei.
+                if self.box is not None:
+                    try:
+                        self.box.destroy()
+                    except tk.TclError:
+                        pass
+                    self.box = None
+                    self._panel_mark = None
+                    self._hint = None
+                self._open_multiinfo(sel, (lo_x, lo_y, hi_x, hi_y))
+            self.redraw()
+            return
+        if self._pending is not None:
+            # Einzelklick ohne Bewegung setzt keine Markierung mehr - das
+            # uebernimmt der Doppelklick (Nutzer-Regel 12.12.2026).
+            self._pending = None
+            _ibox_trace("release: pending cancel (kein Drag)")
+
+    def _nudge_mark(self, d_px: float) -> None:
+        m = self._panel_mark
+        if m is None or self._X is None:
+            return "break"
+        e = self._px_to_x(self._X(float(m["centroid"])) + d_px)
+        m["x_raw"] = self.engine.interactive_invert_fit(
+            self.fit, e, self.energies[0], self.energies[-1])
+        self._recalc()
+        return "break"
 
     def _pan_press(self, ev) -> None:
         self._pan = (ev.x, ev.y, self.x0, self.x1, *self._y_bounds())
@@ -3964,6 +4209,27 @@ class InteractiveModeWindow:
         dy = (ev.y - py) / max(1e-9, (H - mt - mb)) * (y1 - y0)
         self.y0, self.y1 = y0 + dy, y1 + dy
         self.manual_y = True
+        # Nutzer-Regel 12.12.2026: beim Pan bleibt der Inhalt im Fenster -
+        # ragt ein starkes Signal ueber die Y-Grenze, wird die Grenze soweit
+        # erweitert, dass es sichtbar bleibt ("Peaks zurueckholen"). X-Pan
+        # bleibt frei; die Y-Erweiterung greift nur, wenn sonst etwas
+        # abgeschnitten waere.
+        lo, hi = self.x0, self.x1
+        top = 1.0
+        bot = 0.0
+        for e, v in zip(self.corrected, self.disp):
+            if lo <= e <= hi:
+                if v > top:
+                    top = v
+                if v < bot:
+                    bot = v
+        if self.log_y:
+            t = max(1.0, self._ysym(top))
+            self.y1 = max(self.y1, t + max(0.35, 0.12 * t))
+        else:
+            self.y1 = max(self.y1, top * 1.08)
+            if bot < 0.0:
+                self.y0 = min(self.y0, bot * 1.08)
         self.redraw()
 
     def _pan_release(self, _e) -> None:
@@ -3989,6 +4255,13 @@ class InteractiveModeWindow:
         if nx0 + span > hi:
             nx0 = hi - span
         self.x0, self.x1 = nx0, nx0 + span
+        # Nutzer-Regel 12.12.2026: der Rad-Zoom wirkt frei auf der X-Achse;
+        # die Y-Achse wird beim Zoomen auf den Inhalt des aktuellen
+        # Ausschnitts zurueckgesetzt (Auto-Fit ueber _y_bounds), damit keine
+        # Signale abgeschnitten oder aus dem Bild ragen. Die manuelle Y-Lage
+        # (Y-Pan per Mittel-/Rechtstaste) bleibt dazwischen erhalten, bis
+        # wieder gzoomt wird.
+        self.manual_y = False
         self.redraw()
 
     # --- info box (follows the cursor) -------------------------------------
@@ -4082,10 +4355,13 @@ class InteractiveModeWindow:
     def _ibox_click(self, ev) -> str:
         # a click on the hover box must still edit the mark underneath
         x, y = self._canvas_xy(ev)
-        if self._mark_at(x, y) is not None:
-            self._on_click(type("Ev", (), {"x": x, "y": y,
-                                           "x_root": ev.x_root,
-                                           "y_root": ev.y_root})())
+        m0 = self._mark_hit_xy(x, y)
+        if m0 is not None:
+            # Nutzer-Regel 12.12.2026: Klick auf die Hover-Box oeffnet das
+            # Auswahlfenster der Marke unter dem Cursor direkt (der Press/
+            # Release-Weg gilt nur fuer die Leinwand selbst).
+            self._selected_marks = [m0]
+            self._open_selectbox(m0, ev.x_root, ev.y_root)
         return "break"
 
     def _ibox_motion(self, ev) -> None:
@@ -4096,6 +4372,15 @@ class InteractiveModeWindow:
             self._hide_infobox()
 
     def _update_infobox(self, e: float, root_x: int, root_y: int) -> None:
+        if (self._pending is not None or self._box is not None
+                or self._drag_mark is not None):
+            # Nutzer-Regel 12.12.2026: waehrend Press/Box/Drag darf die Hover-
+            # Box die Leinwand NICHT wieder aufbauen - sie sitzt sonst direkt
+            # unter dem Cursor und verschluckt die B1-Motion-Ereignisse, an
+            # denen das Auswahl-Rechteck haengt ("steht auf einem Punkt").
+            if self.ibox is not None:
+                self._hide_infobox()
+            return
         if self.ibox is None:
             return
         if self.box is not None:
@@ -4202,12 +4487,161 @@ class InteractiveModeWindow:
 
     # --- selection box ------------------------------------------------------
 
+    def _bind_panel_drag(self, box: tk.Frame) -> None:
+        """Nutzer-Regel 12.12.2026: Panels (Auswahlfenster, Info-Fenster)
+        lassen sich ueber das ganze Overall verschieben - interaktive Kinder
+        (Liste, Knoepfe, Felder) behalten ihre eigene Funktion. Hit-Test ueber
+        winfo_containing; place ist parent-relativ -> Fenster-Ursprung ab."""
+        classes = ("Label", "TLabel", "Frame", "TFrame")
+
+        def draggable(ev) -> bool:
+            try:
+                w = box.winfo_containing(ev.x_root, ev.y_root)
+            except tk.TclError:
+                return False
+            if w is None:
+                return False
+            try:
+                path, cls = str(w), w.winfo_class()
+            except tk.TclError:
+                return False
+            if not (path == str(box) or path.startswith(str(box) + ".")):
+                return False
+            return cls in classes
+
+        def start(ev) -> None:
+            if draggable(ev):
+                self._panel_drag = (ev.x_root - box.winfo_rootx(),
+                                    ev.y_root - box.winfo_rooty())
+
+        def move(ev) -> None:
+            off = self._panel_drag
+            if off is None:
+                return
+            ox, oy = self.top.winfo_rootx(), self.top.winfo_rooty()
+            nw = self.top.winfo_width()
+            nh = self.top.winfo_height()
+            nx = max(0, min(ev.x_root - off[0] - ox, nw - 24))
+            ny = max(0, min(ev.y_root - off[1] - oy, nh - 20))
+            try:
+                box.place(x=nx, y=ny)
+            except tk.TclError:
+                self._panel_drag = None
+
+        def end(_e) -> None:
+            self._panel_drag = None
+
+        def top_move(ev) -> None:
+            # Catch-all: laeuft das Drag-Motion-Ereignis auch ueber schattende
+            # Kind-Widgets (Hover-Box, Panel-Raender), erreicht die Box-Logik
+            # die Leinwand-Bindung sonst nicht.
+            if self._panel_drag is not None:
+                move(ev)
+            else:
+                self._mark_drag_move(ev)
+
+        self.top.bind("<ButtonPress-1>", start)
+        self.top.bind("<B1-Motion>", top_move)
+        self.top.bind("<ButtonRelease-1>", end)
+
+    def _open_multiinfo(self, sel: List[Dict[str, object]],
+                        rect: Tuple[float, float, float, float]) -> None:
+        """Nutzer-Regel 12.12.2026: Info-Fenster der Mehrfachauswahl - Liste
+        der gewaehlten Markierungen (Nuklid, Delta zu den Literaturwerten,
+        Position) mit 'Done' (schliessen) und 'Delete' (alle auf einmal
+        loeschen). Platz an der Box-Mitte, verschiebbar wie die anderen Panels."""
+        if self.multi_win is not None:
+            try:
+                self.multi_win.destroy()
+            except tk.TclError:
+                pass
+            self.multi_win = None
+        pal = self._colors()
+        win = tk.Frame(self.top, bg=pal["box"], highlightthickness=1,
+                       highlightbackground=pal["grid"])
+        self.multi_win = win
+        self._multi_marks = list(sel)
+        head = tk.Label(win, bg=pal["box"], fg=pal["fg"],
+                        font=("Helvetica", 10, "bold"))
+        head.pack(anchor="w", padx=8, pady=(6, 2))
+        head.configure(text=f"{len(sel)} mark(s) selected")
+        for m in sel:
+            cx = float(m["centroid"])
+            if m.get("nuclide") and m.get("line") is not None:
+                delta = float(m["line"]) - cx
+                txt = (f"{self.engine.nuclide_label(str(m['nuclide']))}  "
+                       f"{float(m['line']):.1f} keV  @ {cx:.1f} keV  "
+                       f"(delta {delta:+.2f})")
+                col = pal["na"]
+            elif m.get("nuclide"):
+                txt = (f"{self.engine.nuclide_label(str(m['nuclide']))}"
+                       f"  @ {cx:.1f} keV")
+                col = pal["na"]
+            else:
+                txt = f"{m['na']} (unassigned)  @ {cx:.1f} keV"
+                col = pal["dim"]
+            tk.Label(win, text=txt, bg=pal["box"], fg=col, anchor="w",
+                     font=("Helvetica", 9)).pack(fill="x", padx=8, pady=1)
+        row = tk.Frame(win, bg=pal["box"])
+        row.pack(fill="x", padx=8, pady=(4, 6))
+
+        def done() -> None:
+            win.destroy()
+            self.multi_win = None
+            self._panel_drag = None
+            self._multi_marks = []
+            self._selected_marks = []
+            self.redraw()
+
+        def delete() -> None:
+            before = len(self.marks)
+            self.marks = [x for x in self.marks
+                          if not any(s is x for s in self._multi_marks)]
+            n = before - len(self.marks)
+            self._multi_marks = []
+            self._selected_marks = []
+            if any(x.get("calibrate") and x.get("line") is not None
+                   for x in self.marks):
+                self._refit_from_anchors()
+            else:
+                self.fit = None
+                self._recalc()
+            win.destroy()
+            self.multi_win = None
+            self._panel_drag = None
+            self.redraw()
+            try:
+                self.gui.status_var.set(f"{n} mark(s) deleted")
+            except tk.TclError:
+                pass
+
+        ttk.Button(row, text="Done", command=done).pack(side="left", padx=(0, 6))
+        ttk.Button(row, text="Delete", command=delete).pack(side="left")
+        ox, oy = self.top.winfo_rootx(), self.top.winfo_rooty()
+        px = int((rect[0] + rect[2]) / 2 - ox)
+        py = int((rect[1] + rect[3]) / 2 - oy)
+        px = max(4, min(px, max(4, self.top.winfo_width() - 340)))
+        py = max(4, min(py, max(4, self.top.winfo_height() - 60)))
+        win.place(x=px, y=py)
+        self._bind_panel_drag(win)
+
     def _open_selectbox(self, m: Dict[str, object], root_x: int, root_y: int) -> None:
         if self.box is not None:
             try:
                 self.box.destroy()
             except tk.TclError:
                 pass
+        self._hint = None   # neues Panel = alte Hinweise verschwinden
+        if self.multi_win is not None:
+            # Nutzer-Regel 12.12.2026: ein Fenster rueckt dem anderen nicht ins
+            # Weg - das Info-Fenster schliesst beim Oeffnen des Panels mit.
+            try:
+                self.multi_win.destroy()
+            except tk.TclError:
+                pass
+            self.multi_win = None
+            self._multi_marks = []
+            self._selected_marks = []
         pal = self._colors()
         # V0.23.3: an embedded panel placed OVER the plot (place()), not an
         # OS window - on some Windows setups a Toplevel here inherited the
@@ -4217,6 +4651,7 @@ class InteractiveModeWindow:
                        highlightthickness=1,
                        highlightbackground=pal["grid"])
         self.box = box
+        self._panel_mark = m   # Nutzer: Pfeiltasten justieren diese Markierung
 
         def close_panel() -> None:
             try:
@@ -4224,12 +4659,22 @@ class InteractiveModeWindow:
             except tk.TclError:
                 pass
             self.box = None
+            self._hint = None   # Fenster zu -> Hinweise verschwinden
+            self._panel_mark = None
+            self._panel_drag = None   # kein Alt-Offset im Catch-all
             self.redraw()   # the spectrum shows the final state right away
         head = tk.Label(box, bg=pal["box"], fg=pal["fg"],
                         font=("Helvetica", 10, "bold"))
         head.pack(anchor="w", padx=8, pady=(6, 2))
         fit_lbl = tk.Label(box, bg=pal["box"], fg=pal["fg"], font=("Helvetica", 8))
         fit_lbl.pack(anchor="w", padx=8, pady=(0, 2))
+
+        # Nutzer-Regel 12.12.2026: das Auswahlfenster laesst sich an der
+        # Kopfzeile (und der Fit-Zeile) mit der Maus verschieben, damit es dem
+        # Blick nicht im Weg steht; Griff-Erkennung ueber Fleur-Cursor.
+        for _w in (head, fit_lbl):
+            _w.configure(cursor="fleur")   # Griff-Hinweis
+        self._bind_panel_drag(box)
 
         def refresh_head() -> None:
             sel = (f" = {self.engine.nuclide_label(str(m['nuclide']))} "
@@ -4271,6 +4716,60 @@ class InteractiveModeWindow:
             mode_rb1.configure(state="normal")
             mode_rb2.configure(state="normal")
 
+        # Nutzer-Regel 12.12.2026: "mark all lines" - ein Klick setzt fuer das
+        # gewaehlte Nuklid eine Markierung an jeder seiner Linien, fuer die im
+        # Spektrum ein Signal sitzt (Peak-Liste, Toleranz halbe FWHM); Linien
+        # ohne Signal bleiben unmarkiert, der Zaehler meldet das Ergebnis.
+        mark_row = ttk.Frame(box)
+        mark_row.pack(fill="x", padx=8, pady=(2, 0))
+        mark_lbl = tk.Label(
+            mark_row,
+            text=("one mark per line of the selected nuclide: where a signal "
+                  "sits the mark lands on the signal, otherwise at the line "
+                  "position - every line gets a mark"),
+            bg=pal["box"], fg=pal["fg"], font=("Helvetica", 8),
+            wraplength=280, justify="left")
+
+        def mark_all_lines() -> None:
+            key = str(m.get("nuclide") or "")
+            if not key:
+                mark_lbl.configure(text="pick a nuclide first")
+                return
+            lo, hi = self.energies[0], self.energies[-1]
+            lines = [float(le) for le, _amp
+                     in self.engine.interactive_nuclide_lines(key)
+                     if lo <= float(le) <= hi]
+            n = 0
+            for le in lines:
+                if any(str(e2.get("nuclide") or "") == key
+                       and e2.get("line") is not None
+                       and abs(float(e2["line"]) - le) <= 0.01
+                       for e2 in self.marks):
+                    n += 1   # schon markiert
+                    continue
+                tol = max(2.0, 0.5 * float(self.model.fwhm(le) or 0.0))
+                hit = None
+                for i, pc in enumerate(self.peak_corr):
+                    if abs(pc - le) <= tol:
+                        hit = i
+                        break
+                # Nutzer-Regel 12.12.2026: JEDER Linie im Spektrum eine
+                # Markierung - sitzt ein Signal in der Toleranz, landet der
+                # Marker darauf, sonst auf die Literaturposition der Linie.
+                target = float(self.peak_corr[hit]) if hit is not None else le
+                raw = self.engine.interactive_invert_fit(self.fit, target, lo, hi)
+                self.marks.append({
+                    "na": self._next_na(), "x_raw": raw, "nuclide": key,
+                    "line": le, "calibrate": False, "centroid": target,
+                    "fwhm": 0.0, "roi": 0.0})
+                n += 1
+            self._recalc()
+            mark_lbl.configure(text=f"{n} of {len(lines)} lines marked")
+
+        ttk.Button(mark_row, text="Mark all nuclide line positions",
+                   command=mark_all_lines).pack(side="left")
+        mark_lbl.pack(side="left", padx=(6, 0))
+
         def pick(key: Optional[str], line: Optional[float],
                  chain: str = "") -> None:
             m["nuclide"] = key
@@ -4285,6 +4784,17 @@ class InteractiveModeWindow:
             mode_rb1.configure(state=st)
             mode_rb2.configure(state=st)
             refresh_head()
+            # Nutzer-Regel 12.12.2026: mehrzeiliges Nuklid -> Geschwister-
+            # Linien als zeitweisen Hinweis im Spektrum (eigene Farbe), nur
+            # solange dieses Auswahlfenster offen bleibt.
+            if key and len(self.engine.interactive_nuclide_lines(str(key))) > 1:
+                self._hint = {"key": str(key), "line": line}
+                # Nutzer-Regel 12.12.2026: bei Mehrzeilen-Nukliden die Ansicht
+                # auf den Standard zuruecksetzen (Reset View), damit die eigene
+                # und die Hinweis-Linien auf einen Blick sichtbar sind.
+                self._reset_view()
+            else:
+                self._hint = None
             self.redraw()   # label/ring update in the spectrum at once
 
         def show_candidates() -> None:
@@ -4489,7 +4999,7 @@ class InteractiveModeWindow:
         path = os.path.join(OUTPUT_DIR, "interactive_spec.json")
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(spec, fh, indent=1)
-        for w in (self.box, self.ibox):
+        for w in (self.box, self.ibox, self.multi_win):
             if w is not None:
                 try:
                     w.destroy()
@@ -4501,7 +5011,7 @@ class InteractiveModeWindow:
 
     def _on_close(self) -> None:
         # closing with X is a deliberate cancel - no "are you sure?" dialog
-        for w in (self.box, self.ibox):
+        for w in (self.box, self.ibox, self.multi_win):
             if w is not None:
                 try:
                     w.destroy()
