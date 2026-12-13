@@ -5055,6 +5055,11 @@ def _overlay_label_layout(
     result: Dict[int, Tuple[int, str, float, float]] = {}
     for i, a in enumerate(overlay_anns):
         x = float(a.get("x", minx))
+        if _is_manual_search_line(a) and a.get("expected_energy") is not None:
+            # Nutzer-Regel 12.12.2026 / Bugfix 13.12.: das Label haengt an der
+            # gestrichelten Literatur-Linie - die Seitenwahl muss am Literatur-
+            # Ort rechnen, nicht am (versetzten) gemessenen Peak.
+            x = float(a["expected_energy"])
         fx = (x - minx) / span
         label = band_label_text(a)
         char_frac_row = char_frac * (COMPTON_LABEL_FONT_EXTRA_FRAC
@@ -6571,6 +6576,12 @@ def save_matplotlib_plot(
             r, side, x0f, x1f = layout[id(a)]
             y_r = y_mix(plot_top, band_hi, (r + 0.5) / n_rows)
             x_pos = float(a["x"])
+            if _is_manual_search_line(a) and a.get("expected_energy") is not None:
+                # Bugfix 13.12.: die Leaderein muss auf die gestrichelte
+                # Literatur-Linie zeigen - sonst "wandert" die Annotation bei
+                # Restfehler zwischen gemessenem Peak und Literatur-Position
+                # seitlich weg (z. B. Ba-X 37.3 Literatur vs. Peak 38.4).
+                x_pos = float(a["expected_energy"])
             col = plot_color(str(a.get("color") or (
                 "#2ca02c" if a.get("overlay") else "#888888")))
             ax.plot([x_pos, x_pos], [plot_top, y_r], color=col, linewidth=0.8)
