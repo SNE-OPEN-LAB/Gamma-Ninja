@@ -12146,9 +12146,9 @@ def auto_detect_conclusion(data: Dict[str, object]) -> Dict[str, object]:
                 "variant": "", "score": 96.0, "colour": _eye_colour,
                 "signals": _eye_signals, "missing": 0,
                 "shown": len(_eye_signals), "axis": 0.0,
-                "verdict": ("Augen-Layer: drift-tolerante Ketten-Zuordnung ("
+                "verdict": ("Eye layer: drift-tolerant chain assignment ("
                             + str(_prom.get("matched") or "?") + "/"
-                            + str(_prom.get("total") or "?") + " Linien)")}
+                            + str(_prom.get("total") or "?") + " lines)")}
             owners = [_eye_owner] + [o for o in owners
                                      if list(o.get("signals") or [])]
             for _na in _stolen:
@@ -12404,9 +12404,9 @@ def auto_detect_console_report(data: Dict[str, object], smooth_window: int) -> N
     if tail_rows:
         t_txt = ", ".join(f"{float(r['peak']['x_centroid']):.0f}"
                           for r in tail_rows)
-        print(f"  Nicht zugeordnet ({len(tail_rows)} Maxima ohne Kandidaten-"
-              f"Treffer - Shield-Linien, Unbekanntes oder Rausch, keine "
-              f"Signale): {t_txt} keV")
+        print(f"  Unassigned ({len(tail_rows)} maxima without a candidate "
+              f"match - shield lines, unknown, or noise - not signals): "
+              f"{t_txt} keV")
 
     print(f"\n--- Auto Detect 2: cross-check with the decay chains "
           f"(peak score above {line_txt}) ---")
@@ -12926,11 +12926,12 @@ def auto_eye_assign(feats, candidates):
 def auto_eye_block(energies: List[float], ys: List[float], smooth_window: int,
                    min_half_life: float, verdict_header: bool = False,
                    data: Optional[Dict[str, object]] = None) -> None:
-    """Konsole-Block 'Augen-Layer' - Zusatz, kein Gate."""
+    """Konsole-Block 'Augen-Layer' - Zusatz, kein Gate. (Nutzer-Regel 15.12.:
+    App-Ausgabe ist English-only - die Strings unten sind englisch.)"""
     feats = auto_eye_features(energies, ys, smooth_window)
     if not feats:
-        print("\n--- Augen-Layer ---")
-        print("  Keine Merkmale uebers Rauschen.")
+        print("\n--- Eye Layer ---")
+        print("  No features above the noise.")
         return
     cands = auto_eye_candidates(min_half_life)
     res = auto_eye_assign(feats, cands)
@@ -12967,15 +12968,15 @@ def auto_eye_block(energies: List[float], ys: List[float], smooth_window: int,
                 # Verdikt auf diese Signale.
                 data["auto_eye_matches"] = [(float(feats[c][0]), float(le),
                                              float(_am)) for c, le, _am in _m]
-            print("\n================ VERDIKT-VORSCHLAG (Augen-Layer) "
+            print("\n================ VERDICT SUGGESTION (eye layer) "
                   "================")
-            print(f"  Was das Auge sieht und zuordnet:  {label}  "
-                  f"({nm}/{nt} Linien, drift-tolerant)")
-            print("  (Klassisches Verdikt oben; dieser Block ist die Augen-"
-                  "Zuordnung mit Achsen-Drift-Toleranz.)")
-    print("\n--- Augen-Layer "
-          f"(Smooth {smooth_window}, {len(feats)} sichtbare Merkmale) ---")
-    print("  Merkmale: " + ", ".join(f"{x:.0f}" for x, _y, _h in feats))
+            print(f"  What the eye sees and assigns:  {label}  "
+                  f"({nm}/{nt} lines, drift-tolerant)")
+            print("  (Classic verdict above; this block is the eye "
+                  "assignment with axis-drift tolerance.)")
+    print("\n--- Eye Layer "
+          f"(Smooth {smooth_window}, {len(feats)} visible features) ---")
+    print("  Features: " + ", ".join(f"{x:.0f}" for x, _y, _h in feats))
     for (score, a, b, matched, nm, nt), label in res[:3]:
         ms = ", ".join(f"{feats[c][0]:.0f}->{le:.0f}" for c, le, _a in matched)
         print(f"  {label:14s} {nm}/{nt}  gain={a:.3f} off={b:+.1f}  [{ms}]")
@@ -12984,7 +12985,7 @@ def auto_eye_block(energies: List[float], ys: List[float], smooth_window: int,
     unknown = [f"{x:.0f}" for c, (x, _y, _h) in enumerate(feats)
                if c not in explained]
     if unknown:
-        print("  ohne Erklaerung: " + ", ".join(unknown))
+        print("  unexplained: " + ", ".join(unknown))
 
 
 def auto_suggest_spectrum(
@@ -13117,9 +13118,9 @@ def auto_suggest_spectrum(
         _elabel, _enm, _ent, _egain, _edev, _emabs = _eye
         print("AUTOVAR\tE\t" + f"{min(100, 20 * int(_enm)):.0f}" + "\t"
               + str(_elabel) + "\t-\t-\t"
-              + "(Augen-Layer: " + f"{_enm}/{_ent} Linien, "
-                + f"Gain {_egain:.3f}, Abweichung {_edev:+.1f} keV, "
-                + "drift-tolerante Ketten-Zuordnung)")
+              + "(Eye layer: " + f"{_enm}/{_ent} lines, "
+                + f"Gain {_egain:.3f}, deviation {_edev:+.1f} keV, "
+                + "drift-tolerant chain assignment)")
     for off in offers:
         print("AUTOVAR\t" + str(off["letter"]) + "\t" + f"{float(off['score']):.0f}" + "\t"
               + str(off["label"]) + "\t"
@@ -13605,9 +13606,9 @@ def save_auto_detect_pages(
         "first rule on (it is off by default)."]
     if unassigned1:
         # 15.12. (Nutzer-Regel): nicht zugeordnete Maxima sind keine Signale.
-        notes1.append(f"Nicht zugeordnet ({len(unassigned1)} Maxima ohne Kandidaten-"
-                      f"Treffer - Shield-Linien, Unbekanntes oder Rausch, keine "
-                      f"Signale): {', '.join(unassigned1)} keV")
+        notes1.append(f"Unassigned ({len(unassigned1)} maxima without a "
+                      f"candidate match - shield lines, unknown, or noise - "
+                      f"not signals): {', '.join(unassigned1)} keV")
     written += _auto_table_pages(
         pdf_pages,
         "Auto Detect 1 - peak inventory",
@@ -14262,11 +14263,18 @@ def auto_detect_plot_marks(
         if sug:
             lbl += f" ({sug})"
         col = peak_colours.get(na, AUTO_UNASSIGNED_COLOR)
+        owner = peak_owner.get(na, "")
+        if not owner:
+            # 15.12. (Nutzer-Wunsch): ein Peak ohne Owner ist auf Seite 1 kein
+            # "Signal" - keine Marke, KEINE Linie (die grauen Linien verwirrt
+            # haben). Seine Energie steht nur als graue Fussnote in der
+            # Summary-Box; die volle Liste bleibt in Tabelle/CSV/Konsole.
+            continue
         marks.append(make_annotation(
             x=e, y=float(ys[i]),
             detected=True, mark_only=True, foreign=True, auto_mark=True,
             color=col, label=lbl, peak_text=lbl,
-            match_owner=peak_owner.get(na, ""),
+            match_owner=owner,
         ))
     return marks
 
@@ -14308,6 +14316,10 @@ def _auto_plot_summary_lines(
         else:
             text = f"{', '.join(nas)}: {label}, overall {score:.0f}"
         lines.append((text, colour))
+    # 15.12. (Nutzer-Wunsch): die Fusszeile "unbenannte Peaks" ist ENTFERNT -
+    # unbenannte Peaks tauchen auf Seite 1 ueberhaupt nicht mehr auf (keine
+    # Marke, keine Linie, keine Box). Die volle Liste steht in der
+    # Auto-Detect-1-Tabelle, in auto_detect.csv und im Konsolen-Log.
     return lines
 
 def write_auto_detect_csv(path: str, data: Dict[str, object]) -> None:
