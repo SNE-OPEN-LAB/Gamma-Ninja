@@ -795,6 +795,15 @@ class GammaGui:
             text="also short-lived nuclides (fresh samples, half-life under 1 year)",
             variable=self.auto_fresh_var, command=self._save_settings).pack(
             side="left", padx=(8, 0))
+        # 15.12. (Nutzer-Wunsch): roter Disclaimer unter dem Auto-Detect-Button -
+        # der Auto-Modus ist experimentell, Fehler sind einzuplanen.
+        self.auto_disclaimer = ttk.Label(
+            opts,
+            text=("AUTO-DETECT is at an experimental stage - it highly depends on "
+                  "good SNR and spectrometer calibration - expect errors!"),
+            wraplength=390, foreground=self._palette()["warn_text"],
+            justify="left", font=("TkDefaultFont", 9, "bold"))
+        self.auto_disclaimer.pack(anchor="w", padx=12, pady=(2, 2))
         ttk.Label(
             opts,
             text=("Auto Detect: every local maximum of the net spectrum becomes NA1, "
@@ -1860,8 +1869,12 @@ class GammaGui:
                         else "background: MISSING")),
             foreground=pal["ok_text"] if background else pal["warn_text"])
         try:
-            # 'Swap roles' only makes sense for an automatic decision by counts.
-            self.swap_button.configure(state="normal" if source == "counts" else "disabled")
+            # 'Swap roles' (Nutzer-Regel 15.12.: IMMER moeglich, solange zwei
+            # Spektren im INPUT-Ordner liegen - auch bei festen Namen, dann als
+            # manuelle Uebersteuerung; frueher war der Button nach dem ersten
+            # Druck fuer immer ausgegraut).
+            self.swap_button.configure(
+                state="normal" if (sample and background) else "disabled")
         except tk.TclError:
             pass
         # the red warning rides below section 1 while a single spectrum is in use
@@ -1920,13 +1933,19 @@ class GammaGui:
                 # single file that was not named sample.csv/background.csv.
                 return rest[0], None, "single"
             return named_sample, named_background, "names"
-        by_counts = not fixed          # only an automatic decision can be swapped
+        # 15.12. (Nutzer-Regel "IMMER"): der Swap uebersteuert JEDE automatische
+        # Entscheidung - auch die der festen Namen. Es gibt zwei Spektren im
+        # INPUT-Ordner, dann kann der Nutzer die Rollen frei tauschen.
+        by_counts = not fixed
         sample, background = pair
-        swapped = by_counts and bool(self.input_swap_var.get())
+        swapped = bool(self.input_swap_var.get())
         if swapped:
             sample, background = background, sample
-        return sample, background, ("swapped counts" if swapped else
-                                    ("counts" if by_counts else "names"))
+        if swapped:
+            source = "swapped counts" if by_counts else "swapped names"
+        else:
+            source = "counts" if by_counts else "names"
+        return sample, background, source
 
     def _swap_input_roles(self) -> None:
         self.input_swap_var.set(not self.input_swap_var.get())
@@ -3016,6 +3035,11 @@ class GammaGui:
             # theme_use(base_theme) above already restores the original look.
             pass
         self.root.configure(bg=pal["panel"])
+        # 15.12.: der rote Auto-Detect-Disclaimer folgt dem Theme (dunkel ist
+        # Default-Look; beim ersten Build existiert das Label noch nicht).
+        _disc = getattr(self, "auto_disclaimer", None)
+        if _disc is not None:
+            _disc.configure(foreground=pal["warn_text"])
         self.left_canvas.configure(bg=pal["bg"])
         if self.header_frame is not None:
             self.header_frame.configure(bg=pal["panel"])
@@ -4381,6 +4405,37 @@ class InteractiveModeWindow:
             except tk.TclError:
                 pass
 
+        def copy_clip() -> None:
+            # Nutzer-Wunsch 13.12.: "Copy"-Button im Info-Fenster - die
+            # gewaehlten Signale als Text in die Zwischenablage (gleiche
+            # Zeilen wie das Fenster), damit die Liste direkt geteilt werden
+            # kann (Ground Truth fuer die Testsuite).
+            lines = []
+            for m in self._multi_marks:
+                cx = float(m["centroid"])
+                if m.get("nuclide") and m.get("line") is not None:
+                    delta = float(m["line"]) - cx
+                    lines.append(f"{self.engine.nuclide_label(str(m['nuclide']))}  "
+                                 f"{float(m['line']):.1f} keV  @ {cx:.1f} keV  "
+                                 f"(delta {delta:+.2f})")
+                elif m.get("nuclide"):
+                    lines.append(f"{self.engine.nuclide_label(str(m['nuclide']))}"
+                                 f"  @ {cx:.1f} keV")
+                else:
+                    lines.append(f"{m['na']} (unassigned)  @ {cx:.1f} keV")
+            text = "\n".join(lines)
+            try:
+                self.gui.root.clipboard_clear()
+                self.gui.root.clipboard_append(text)
+                self.gui.root.update()   # Inhalt halten, auch wenn das Fenster zu geht
+                try:
+                    self.gui.status_var.set("Signale in die Zwischenablage kopiert")
+                except tk.TclError:
+                    pass
+            except tk.TclError:
+                pass
+
+        ttk.Button(row, text="Copy", command=copy_clip).pack(side="left", padx=(0, 6))
         ttk.Button(row, text="Done", command=done).pack(side="left", padx=(0, 6))
         ttk.Button(row, text="Delete", command=delete).pack(side="left")
         ox, oy = self.top.winfo_rootx(), self.top.winfo_rooty()

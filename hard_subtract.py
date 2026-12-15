@@ -7699,6 +7699,22 @@ AUTO_PEAK_MIN_SIGMA = 2.0        # ... and this much net height above the baseli
 # filtered nothing in the Compton continuum.
 AUTO_PEAK_PROM_K = 1.5           # prominence must reach K × √(baseline at peak)
 AUTO_PEAK_PROM_FLOOR = 10.0      # ... or at least this many counts (absolute floor)
+# V0.24 (2026-12-13): "Auge"-Gate fuer das Inventar (Nutzer-Regel: was das
+# Auge unter Smooth 30 als Peak erkennt, ist ein Signal). Zwei physikalische
+# Pruefungen zusaetzlich zu SNR/Hoehe/Prominenz:
+# 1) Breite: ein Maximum, das weit breiter ist als die Detektor-Aufloesung
+#    bei dieser Energie, ist kein Photopeak, sondern Huegel/Schulter/Textur
+#    (K40-Schulter, Co60-Huegelwellen).
+# 2) Ueberragung uebers umgebende Kontinuum-Niveau: ein Peak muss DEUTLICH
+#    ueber dem lokalen Kontinuum-Niveau (Rolling-Median) ragen, relativ zu
+#    diesem Niveau - Wellen auf einem Plateau (Verhaeltnis ~0.4) sind
+#    Textur, ein Doublet auf flacher Basis (Verhaeltnis ~2.7) ein Peak.
+AUTO_EYE_WIDTH_FACTOR = 2.0      # gemessene halbe Breite <= 2 x Modell-FWHM ...
+AUTO_EYE_WIDTH_MARGIN_BINS = 20  # ... plus diese Marge (Bins)
+AUTO_EYE_H_SIGMA = 2.5           # ... und mind. so viel sigma uebers Kontinuum
+AUTO_EYE_H_FLOOR = 5.0           # ... oder so viele Counts
+AUTO_EYE_RATIO = 0.7             # Ueberragung >= 0.7 x Kontinuum-Niveau
+AUTO_EYE_CONT_WINDOW = 1200      # Bins fuer den Kontinuum-Spiegel (~440 keV)
 AUTO_LINE_MIN_INTENSITY = 2.0    # percent per 100 decays (BIPM tables)
 AUTO_LINE_MIN_ENERGY = 30.0      # keV, below that lies X-radiation
 AUTO_MAX_LINES = 14              # strongest lines per candidate
@@ -7825,6 +7841,16 @@ AUTO_SINGLE_LINE_CAP = 78.0      # a nuclide with one known line: a hint, still 
 AUTO_STRONG_PEAK_SNR = 8.0       # integrated SNR from which a signal counts as solid
 AUTO_WEAK_SCORE_CAP = 68.0       # a weak maximum never leads the list
 AUTO_XRAY_SCORE_CAP = 100.0      # no cap: a signal is judged by its own score
+# --- 15.12. Fingerprint-Routine (ketten-gefuehrte Suche schwacher Linien) ---
+AUTO_GUIDED_MIN_SCORE = 50.0     # Kandidaten ab dieser Score-Schwelle sagen ihre
+                                 # Literatur-Linien vorher (Kette oder Einzelnuklid)
+AUTO_GUIDED_WINDOW_KEV = 20.0    # Suchfenster um die vorhergesagte Linie (der Nutzer
+                                 # pickt ohne Kalibration - Positionen liegen 5-25 keV
+                                 # neben dem Literaturwert)
+AUTO_GUIDED_MIN_EXCESS = 2.2     # lokaler Ueberschuss >= 2.2 x sqrt(Baseline) ...
+AUTO_GUIDED_MIN_LOGSIG = 3.0     # ... oder Log-Residuum >= 3.0 sigma
+AUTO_GUIDED_MERGE_KEV = 10.0     # zwei Vorhersagen im selben Bereich: staerkste bleibt
+AUTO_GUIDED_CAP = 8              # maximal so viele gefuehrte Linien pro Spektrum
 # score build-up of one SIGNAL x one CANDIDATE (adds up to 1.0)
 # V0.14: a peak score answers "is THIS peak the line of THIS candidate". What
 # counts is how close the peak sits to the line, how significant the peak is and
@@ -8209,6 +8235,125 @@ def auto_detect_peak_inventory(
         p["weight_cap"] = cap if cap > 0.0 else 1e18
         p["weak"] = 1.0 if float(p["snr"]) < AUTO_STRONG_PEAK_SNR else 0.0
     return peaks, sigma
+
+
+def auto_detect_guided_lines(
+    peaks: List[Dict[str, float]],
+    chains: List[Dict[str, object]],
+    nuclides: List[Dict[str, object]],
+    energies: List[float],
+    ys: List[float],
+    *,
+    smooth_window: int = AUTO_DETECT_SMOOTH,
+    min_score: float = AUTO_GUIDED_MIN_SCORE,
+) -> List[Dict[str, float]]:
+    """15.12. Fingerprint-Routine: ketten-gefuehrte Suche schwacher echter Linien.
+
+    Eine Zerfallsreihe (oder ein Einzelnuklid), die durch starke Linien schon
+    gestuetzt wird, sagt ihre uebrigen Literatur-Linien vorher. Fuer jede Linie,
+    die noch kein Inventar-Peak deckt, wird im Fenster +/- AUTO_GUIDED_WINDOW_KEV
+    nach einem lokalen Ueberschuss gesucht: die Schwelle ist niedrig, weil die
+    Position durch die uebrigen Linien derselben Reihe schon plausibel gemacht
+    wurde. Das ist die Umkehrung der blinden Suche nach lokalen Maxima: erst
+    sagt die Reihe, welche Linien sie verspricht, dann wird das Spektrum nur an
+    diesen Stellen gefragt. Gefundene Linien haengen als schwache Merkmale
+    ("guided") am Inventar - sie leiten keine Liste allein."""
+    n = len(ys)
+    if n < 40 or not peaks:
+        return []
+    Ys = smooth_counts(list(ys), smooth_window)
+    base = _rolling_median(Ys, min(401, max(21, n // 4)))
+    _ys_s, sigma = auto_detect_smoothing(energies, ys, smooth_window)
+    L = [math.log1p(max(0.0, v)) for v in ys]
+    Ls = smooth_counts(L, smooth_window)
+    baseL = _rolling_median(Ls, min(401, max(21, n // 4)))
+    residL = [Ls[i] - baseL[i] for i in range(n)]
+    sigmaL = max(_mad_sigma(residL), 1e-12)
+
+    predicted: Dict[float, str] = {}
+    for cand in chains:
+        eff, _note = auto_detect_effective(cand)
+        if eff < min_score:
+            continue
+        label = str(cand.get("label") or cand.get("key") or "")
+        try:
+            lines = chain_lines(str(cand["key"]), str(cand.get("variant") or ""))
+        except Exception:
+            continue
+        for _name, e_line, _amp in lines:
+            predicted.setdefault(float(e_line), label)
+    for cand in nuclides:
+        eff, _note = auto_detect_effective(cand)
+        if eff < min_score:
+            continue
+        label = str(cand.get("label") or cand.get("key") or "")
+        try:
+            lines = auto_detect_nuclide_lines(str(cand["key"]))
+        except Exception:
+            continue
+        for e_line, _amp in lines:
+            predicted.setdefault(float(e_line), label)
+
+    covered = [float(p["x_centroid"]) for p in peaks]
+    found: List[Tuple[float, float, float, str]] = []
+    for e_line in sorted(predicted):
+        label = predicted[e_line]
+        if any(abs(e_line - c) <= max(8.0, 0.015 * e_line) for c in covered):
+            continue  # Linie ist schon durch einen Inventar-Peak gedeckt
+        lo = max(2, bisect.bisect_left(
+            energies, e_line - AUTO_GUIDED_WINDOW_KEV))
+        hi = min(n - 2, bisect.bisect_left(
+            energies, e_line + AUTO_GUIDED_WINDOW_KEV))
+        if hi <= lo:
+            continue
+        best = None
+        for i in range(lo, hi + 1):
+            if not (Ys[i] >= Ys[i - 1] and Ys[i] >= Ys[i + 1]):
+                continue
+            excess = Ys[i] - base[i]
+            if excess <= 0.0:
+                continue
+            sig_lin = excess / math.sqrt(max(base[i], 1.0))
+            sig_log = residL[i] / sigmaL
+            if (sig_lin >= AUTO_GUIDED_MIN_EXCESS
+                    or sig_log >= AUTO_GUIDED_MIN_LOGSIG):
+                score = max(sig_lin, sig_log)
+                if best is None or score > best[0]:
+                    best = (score, i, excess)
+        if best is None:
+            continue
+        score, i, excess = best
+        pos_e = float(energies[i])
+        # Der gefundene Ueberschuss darf kein bereits existierender
+        # Inventar-Peak sein: das Suchfenster ist weiter als der
+        # Deckungsradius - sonst doppeln gefuehrte Linien starke Peaks.
+        if any(abs(pos_e - c) <= max(8.0, 0.015 * e_line) for c in covered):
+            continue
+        found.append((pos_e, float(excess), score, label))
+    found.sort(key=lambda t: -t[2])
+    kept: List[Tuple[float, float, float, str]] = []
+    for pos, excess, score, label in found:
+        if all(abs(pos - k[0]) >= AUTO_GUIDED_MERGE_KEV for k in kept):
+            kept.append((pos, excess, score, label))
+        if len(kept) >= AUTO_GUIDED_CAP:
+            break
+    kept.sort(key=lambda t: t[0])
+    # Peak-Dictsinventar-kompatibel: schwach, leitet keine Liste allein.
+    weights = sorted(auto_detect_peak_weight(p) for p in peaks)
+    total_w = sum(weights)
+    cap = max(AUTO_AREA_CAP * (median(weights) if weights else 0.0),
+              AUTO_AREA_SHARE * total_w)
+    out: List[Dict[str, float]] = []
+    for pos, excess, score, label in kept:
+        out.append({
+            "x": pos, "x_centroid": pos, "height": float(excess),
+            "fwhm": 10.0,
+            "snr": 2.0 + min(score, 5.0),  # bleibt unter AUTO_STRONG_PEAK_SNR
+            "idx": 0.0, "sigma": sigma,
+            "weight_cap": cap if cap > 0.0 else 1e18,
+            "weak": 1.0, "guided": label,
+        })
+    return out
 
 
 def auto_detect_resolve_complex_peaks(
@@ -10239,6 +10384,14 @@ def auto_detect_candidates(
 
     for ck in sorted(DECAY_CHAINS):
         for cv in chain_variants(ck):
+            if ck == "u235" and cv == "chemsptd":
+                # Nutzer-Regel 13.12.2026 (Auto-Modus): U235 [chem-sptd] ist
+                # KEINE eigene Kette, sondern ein Einzelnuklid mit mehreren
+                # Linien (wie Lu176). Eine "Kette" heisst chem-sptd nur das
+                # gemeinsame U238+U235-Muster; U238 [chem-sptd] bleibt Kette.
+                # (Sonst stiehlt die "Kette" im Lu176_10h-Fall den echten
+                # Lu176-202-keV-Peak per Zufallstreffer +8.6 keV.)
+                continue
             lines = [(float(e), float(a)) for _n, e, a in chain_lines(ck, cv)]
             if not lines:
                 continue
@@ -10278,7 +10431,10 @@ def auto_detect_candidates(
             res["pair_partners"] = [str(c["label"]) for c in halves]
             joint["result"] = res
     for nk in sorted(NUCLIDES, key=str.lower):
-        if nk in DECAY_CHAINS:
+        if nk in DECAY_CHAINS and nk != "u235":
+            # Nutzer-Regel 13.12.2026: u235 ist ausgenommen - im Auto-Modus
+            # tritt es als Einzelnuklid mit mehreren Linien an (185.7 stark),
+            # nicht mehr als Kette "chem-sptd".
             continue          # series parents have no gamma lines of their own
         lines = auto_detect_nuclide_lines(nk)
         if not lines:
@@ -11941,6 +12097,62 @@ def auto_detect_conclusion(data: Dict[str, object]) -> Dict[str, object]:
 
     owners.sort(key=lambda o: (0 if o["kind"] == "chain" else 1,
                                -float(o["score"]), str(o["label"])))
+    # 15.12. Fingerprint-Regel (Nutzer): hat der Augen-Layer ein promootes
+    # Verdikt (auto_suggest_spectrum setzt data["eye_promoted"] nach dem
+    # harten Guard: Drift-Hypothese, >=70 % Linien, <=15 keV Abweichung),
+    # wird dieses Nuklid zum TOPP-Eigentümer und uebernimmt seine gematchten
+    # Signale - das klassische Verdikt tritt zurueck, nichts wird ueberlagert.
+    _prom = data.get("eye_promoted")
+    if isinstance(_prom, dict) and str(_prom.get("label") or ""):
+        _eye_signals: List[Dict[str, object]] = []
+        _stolen: set = set()
+        for _t in list(data.get("auto_eye_matches") or []):
+            try:
+                _fe, _le = float(_t[0]), float(_t[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            _best_na, _best_d = "", 1e9
+            for _na, _info in peak_of.items():
+                _d = abs(float(_info.get("energy") or 0.0) - _fe)
+                if _d < _best_d:
+                    _best_na, _best_d = _na, _d
+            if _best_na and _best_d <= 20.0 and _best_na not in _stolen:
+                _stolen.add(_best_na)
+                _here = peak_of.get(_best_na) or {}
+                _eye_signals.append({"na": _best_na,
+                                     "energy": float(_here.get("energy") or 0.0),
+                                     "weak": bool(_here.get("weak")),
+                                     "snr": float(_here.get("snr") or 0.0),
+                                     "peak_score": 70.0, "member": "",
+                                     "line_kev": _le, "above": True, "axis": 0.0})
+        if _eye_signals:
+            for _ow in owners:
+                _ow["signals"] = [s for s in list(_ow.get("signals") or [])
+                                  if str(s.get("na")) not in _stolen]
+            _eye_signals.sort(key=lambda s: (len(str(s["na"])), str(s["na"])))
+            # 15.12. (Nutzer-Hinweis + Nutzer-Wunsch): grau ist "nicht
+            # identifiziert" - das Augen-Verdikt ist identifiziert und bekommt
+            # eine echte Markierungsfarbe: die aus NUCLIDE_MARK_COLORS, die im
+            # Lab-Raum am weitesten von allen auf der Seite bereits vergebenen
+            # Farben entfernt ist (max-min-Distanz - damit sich die Farben auf
+            # Seite 1 maximal unterscheiden; das fruehere Braun #8c564b war dem
+            # Uran-Orange #ff7f0e auf kleinen Boxen zu aehnlich).
+            _used_colours = [str(o.get("colour") or "") for o in owners]
+            _eye_colour = _auto_max_contrast_colour(_used_colours,
+                                                    NUCLIDE_MARK_COLORS)
+            _eye_owner: Dict[str, object] = {
+                "kind": "nuclide", "label": str(_prom["label"]),
+                "key": normalize_nuclide(str(_prom["label"])),
+                "variant": "", "score": 96.0, "colour": _eye_colour,
+                "signals": _eye_signals, "missing": 0,
+                "shown": len(_eye_signals), "axis": 0.0,
+                "verdict": ("Augen-Layer: drift-tolerante Ketten-Zuordnung ("
+                            + str(_prom.get("matched") or "?") + "/"
+                            + str(_prom.get("total") or "?") + " Linien)")}
+            owners = [_eye_owner] + [o for o in owners
+                                     if list(o.get("signals") or [])]
+            for _na in _stolen:
+                na_owner[_na] = _eye_owner
     unexplained: List[str] = []
     for na in sorted(peak_of, key=lambda n: (len(n), n)):
         if na not in na_owner:
@@ -12164,13 +12376,37 @@ def auto_detect_console_report(data: Dict[str, object], smooth_window: int) -> N
     if not peaks:
         print("No local maximum above the noise - Auto Detect has nothing to score.")
         return
-    print(f"  {len(peaks)} local maxima (all of them, listed in energy order):")
+    # 15.12. (Nutzer-Regel): die NA-Liste zeigt zugeordnete Signale - Peaks, die
+    # eine Kette, ein Einzelnuklid oder ein Muster fuer sich beansprucht (oder die
+    # die ketten-gefuehrte Suche auto_detect_guided_lines gefunden hat). Alles
+    # andere kommt in einen kompakten Schwanz: echte Maxima, die kein Kandidat
+    # fuer sich beansprucht (Shield-Linien, Unbekanntes, Rausch) - keine Signale,
+    # aber auch nicht versteckt (vollstaendige Daten stehen in auto_detect.csv).
+    sig_rows: List[Dict[str, object]] = []
+    tail_rows: List[Dict[str, object]] = []
     for row in rows:
         p = row["peak"]
+        if (row.get("chains") or row.get("nuclides") or row.get("chains_near")
+                or row.get("patterns") or p.get("guided")):
+            sig_rows.append(row)
+        else:
+            tail_rows.append(row)
+    print(f"  {len(peaks)} local maxima, {len(sig_rows)} davon zugeordnet "
+          f"(Signale in Energieordnung):")
+    for row in sig_rows:
+        p = row["peak"]
         weak = " (weak signal)" if row["weak"] else ""
+        guided = f"  [guided: {p.get('guided')}]" if p.get("guided") else ""
         print(f"  {str(row['na_id']):>4}  {float(p['x_centroid']):8.1f} keV  "
               f"max {float(p['x']):8.1f}  net {float(p['height']):7.1f}  "
-              f"FWHM {float(p['fwhm']):6.1f}  SNR {float(p['snr']):7.1f}{weak}")
+              f"FWHM {float(p['fwhm']):6.1f}  SNR {float(p['snr']):7.1f}"
+              f"{weak}{guided}")
+    if tail_rows:
+        t_txt = ", ".join(f"{float(r['peak']['x_centroid']):.0f}"
+                          for r in tail_rows)
+        print(f"  Nicht zugeordnet ({len(tail_rows)} Maxima ohne Kandidaten-"
+              f"Treffer - Shield-Linien, Unbekanntes oder Rausch, keine "
+              f"Signale): {t_txt} keV")
 
     print(f"\n--- Auto Detect 2: cross-check with the decay chains "
           f"(peak score above {line_txt}) ---")
@@ -12483,6 +12719,274 @@ def auto_detect_console_report(data: Dict[str, object], smooth_window: int) -> N
     print(auto_detect_score_explanation())
 
 
+
+# --- V0.24 "Augen-Layer" (Nutzer-Regel 13.12.) -------------------------------
+# Was das Auge unter Smooth 30 sieht und wie es zuordnet - als ZUSATZ-Block
+# zum Inventar, bewusst NICHT als Gate: das Inventar bleibt vollstaendig
+# (Nutzer-Befund: die U238_weak-Kaskade 78-340 keV sind fuer das Auge
+# Signale; ein lokales Bild-Gate kann sie nicht von Co60-Huegelwellen
+# trennen, weil beide lokal isomorph sind - gleiches Verhaeltnis zum
+# Kontinuum, gleiche Taltiefe). Das Auge trennt sie mit VORWISSEN: die
+# Kaskaden-Bumps liegen auf Nuklid-Linien (78.7~Pb212 77.1, 131~Ac228
+# 129, 341~Ac228 338, 599~Tl208 583 - auf driftender Achse), die Co60-
+# Wellen liegen auf einem Compton-Plateau. Deshalb zaehlen hier nur die
+# Merkmale, die eine Nuklid-Hypothese MIT Achsen-Drift erklaert.
+AUTO_EYE_GAIN_MIN = 0.90
+AUTO_EYE_GAIN_MAX = 1.10
+AUTO_EYE_B_MAX = 45.0
+AUTO_EYE_TOL_KEV = 2.5
+AUTO_EYE_TOL_FRAC = 0.02
+AUTO_EYE_AMP_SPREAD_MAX = 6.0
+AUTO_EYE_WEAK_AMP = 0.20
+AUTO_EYE_CONT_WINDOW = 1200
+AUTO_EYE_H_FLOOR = 5.0
+AUTO_EYE_H_SIGMA = 2.5
+
+
+def auto_eye_half_width(y: List[float], i: int) -> int:
+    n = len(y)
+    half = y[i] / 2.0
+    l = i
+    while l > 0 and y[l] > half:
+        l -= 1
+    r = i
+    while r < n - 1 and y[r] > half:
+        r += 1
+    return max(4, (r - l) // 2)
+
+
+def auto_eye_features(energies: List[float], ys: List[float],
+                      smooth_window: int = AUTO_DETECT_SMOOTH
+                      ) -> List[Tuple[float, float, float]]:
+    """Tier-1-Merkmale der Smooth-30-Kurve: lokale Maxima + Tal-Merge.
+    Lockeres Gate (nur Hoehe ueber Rauschen); die Sichtbarkeit entscheidet
+    spaeter die Zuordnung. Gibt (energie, hoehe, ueberhang) zurueck."""
+    ys_s = smooth_counts(list(ys), max(1, int(smooth_window)))
+    n = len(ys_s)
+    if n < 20:
+        return []
+    base = _rolling_median(ys_s, min(401, max(21, n // 4)))
+    resid = [ys_s[i] - base[i] for i in range(n)]
+    sigma = max(_mad_sigma(resid), 1e-9)
+    cont = _rolling_median(ys_s, AUTO_EYE_CONT_WINDOW)
+    h_gate = max(AUTO_EYE_H_SIGMA * sigma, AUTO_EYE_H_FLOOR)
+    passed: List[Tuple[int, float]] = []
+    for i in range(2, n - 2):
+        v = ys_s[i]
+        if v <= 0:
+            continue
+        if not (v > ys_s[i - 1] and v >= ys_s[i + 1]
+                and v > ys_s[i - 2] and v > ys_s[i + 2]):
+            continue
+        h = v - cont[i]
+        if h < h_gate:
+            continue
+        passed.append((i, h))
+    passed.sort()
+    merged: List[Tuple[int, float]] = []
+    for i, h in passed:
+        if merged:
+            j0, h0 = merged[-1]
+            if (i - j0) <= 2.0 * max(auto_eye_half_width(ys_s, j0),
+                                     auto_eye_half_width(ys_s, i), 8):
+                valley = min(ys_s[j0:i + 1])
+                if valley >= 0.5 * min(ys_s[j0], ys_s[i]):
+                    if h > h0:
+                        merged[-1] = (i, h)
+                    continue
+        merged.append((i, h))
+    return [(energies[i], ys_s[i], h) for i, h in merged]
+
+
+def auto_eye_candidates(min_half_life_days: float
+                        ) -> List[Tuple[str, List[Tuple[float, float]]]]:
+    """Einzelnuklid-Kandidaten mit Halbwertszeit-Gate und X-Raeumen am
+    Eltern-Nuklid (lux an lu176, Ba-X an cs137) - wie das Auge sie sieht."""
+    cands: Dict[str, List[Tuple[float, float]]] = {}
+    for nk in sorted(NUCLIDES, key=str.lower):
+        lines = auto_detect_nuclide_lines(nk)
+        if not lines:
+            continue
+        days = auto_detect_half_life_days(nk)
+        if days is not None and days < min_half_life_days:
+            continue
+        cands[str(nk)] = list(lines)
+    for key in list(cands):
+        if key in NUCLIDE_XRAY_COMPLEMENTS:
+            have = {round(e, 2) for e, _a in cands[key]}
+            for xe in NUCLIDE_XRAY_COMPLEMENTS[key]:
+                if round(float(xe), 2) not in have:
+                    cands[key].append((float(xe), 1.0))
+        if key == "lux" and "lu176" in cands:
+            cands["lu176"].extend(cands.pop("lux"))
+    return [(nuclide_label(k), v) for k, v in cands.items()]
+
+
+def _auto_eye_tol(e: float) -> float:
+    return max(AUTO_EYE_TOL_KEV, AUTO_EYE_TOL_FRAC * abs(e))
+
+
+def _auto_eye_eval_map(a: float, b: float, feats, lines, max_feat_h):
+    matched = []
+    used = set()
+    for c, (fe, fy, _fh) in enumerate(feats):
+        for le, amp in lines:
+            if le in used:
+                continue
+            if abs(fe - (a * le + b)) <= _auto_eye_tol(le):
+                if fy >= 0.5 * max_feat_h and amp < AUTO_EYE_WEAK_AMP:
+                    continue
+                matched.append((c, le, amp))
+                used.add(le)
+                break
+    if len(matched) >= 2:
+        ratios = [feats[c][1] / max(amp, 1e-9) for c, _le, amp in matched]
+        if max(ratios) / min(ratios) > AUTO_EYE_AMP_SPREAD_MAX:
+            return 0, 0.0, []
+    dev = sum(abs(feats[c][0] - (a * le + b)) for c, le, _a in matched)
+    dev /= max(1, len(matched))
+    return len(matched), dev, matched
+
+
+def auto_eye_assign(feats, candidates):
+    """Drift-tolerante Zuordnung: lineare Achsenabbildung (Modus A) oder
+    Offset pro Linie (Modus B); Amplituden-Konsistenz gegen Zufaelle."""
+    results = []
+    max_feat_h = max((f[1] for f in feats), default=1.0)
+    for label, lines in candidates:
+        if not lines:
+            continue
+        strong = [(e, a) for e, a in lines if a >= 0.15] or lines
+        strong_e = [e for e, _a in strong]
+        best = None
+        nf_max = min(3, len(feats), len(strong_e))
+        for nf in range(1, nf_max + 1):
+            for combo in itertools.combinations(range(len(feats)), nf):
+                for lcombo in itertools.combinations(strong_e, nf):
+                    pairings = [list(zip(lcombo, combo))]
+                    if nf == 2:
+                        pairings.append([(lcombo[0], combo[1]),
+                                         (lcombo[1], combo[0])])
+                    for pairing in pairings:
+                        if nf == 1:
+                            (le, c) = pairing[0]
+                            a, b = 1.0, feats[c][0] - le
+                        else:
+                            (e1, c1), (e2, c2) = pairing[0], pairing[1]
+                            o1, o2 = feats[c1][0], feats[c2][0]
+                            a = (o2 - o1) / (e2 - e1)
+                            b = o1 - a * e1
+                        if not (AUTO_EYE_GAIN_MIN <= a <= AUTO_EYE_GAIN_MAX
+                                or abs(b) > AUTO_EYE_B_MAX):
+                            continue
+                        if abs(b) > AUTO_EYE_B_MAX:
+                            continue
+                        nm, dev, matched = _auto_eye_eval_map(a, b, feats,
+                                                              lines, max_feat_h)
+                        amps = [m for _c, _le, m in matched]
+                        offs = [feats[c][0] - (a * le + b)
+                                for c, le, _m in matched]
+                        spread = (max(offs) - min(offs)) if len(offs) > 1 else 0.0
+                        score = (nm, 1, -spread, -abs(b), -dev, sum(amps),
+                                 nm == len(feats))
+                        if best is None or score > best[0]:
+                            best = (score, a, b, matched, nm, len(feats))
+        matchedB, usedB = [], set()
+        for c, (fe, fy, _fh) in enumerate(feats):
+            cand_le, cand_amp, cand_d = None, 0.0, AUTO_EYE_B_MAX + 1.0
+            for le, amp in lines:
+                if le in usedB:
+                    continue
+                if fy >= 0.5 * max_feat_h and amp < AUTO_EYE_WEAK_AMP:
+                    continue
+                d = abs(fe - le)
+                if d <= AUTO_EYE_B_MAX and d < cand_d:
+                    cand_le, cand_amp, cand_d = le, amp, d
+            if cand_le is not None:
+                matchedB.append((c, cand_le, cand_amp))
+                usedB.add(cand_le)
+        if matchedB:
+            ratios = [feats[c][1] / max(amp, 1e-9) for c, _le, amp in matchedB]
+            if max(ratios) / min(ratios) <= AUTO_EYE_AMP_SPREAD_MAX:
+                nm = len(matchedB)
+                dev = sum(abs(feats[c][0] - le) for c, le, _a in matchedB) / nm
+                amps = [amp for _c, _le, amp in matchedB]
+                offs = [feats[c][0] - le for c, le, _a in matchedB]
+                spread = (max(offs) - min(offs)) if len(offs) > 1 else 0.0
+                score = (nm, 0, -spread, -dev, -dev, sum(amps),
+                         nm == len(feats))
+                if best is None or score > best[0]:
+                    best = (score, 1.0, 0.0, matchedB, nm, len(feats))
+        if best is not None and best[4] >= 1:
+            results.append((best, label))
+    results.sort(key=lambda r: r[0], reverse=True)
+    return results
+
+
+def auto_eye_block(energies: List[float], ys: List[float], smooth_window: int,
+                   min_half_life: float, verdict_header: bool = False,
+                   data: Optional[Dict[str, object]] = None) -> None:
+    """Konsole-Block 'Augen-Layer' - Zusatz, kein Gate."""
+    feats = auto_eye_features(energies, ys, smooth_window)
+    if not feats:
+        print("\n--- Augen-Layer ---")
+        print("  Keine Merkmale uebers Rauschen.")
+        return
+    cands = auto_eye_candidates(min_half_life)
+    res = auto_eye_assign(feats, cands)
+    if verdict_header and res:
+        # Vorschlag nur, wenn eine Hypothese das GROESSTE Merkmal mit einer
+        # starken Linie erklaert (oder >=2 Linien erklart) - sonst wuerden
+        # Zufallstreffer auf Nebenhaegeln als Verdikt auftauchen (K40-Fall:
+        # Ho166m auf der 80-keV-Flanke statt K40 auf 1482).
+        _hi = [c for c in range(len(feats)) if feats[c][0] >= 150.0]
+        if not _hi:
+            return
+        i_max = max(_hi, key=lambda c: feats[c][1])
+        pick = None
+        for cand_res in res:
+            (_s, _a, _b, m, nm, nt), label = cand_res
+            if any(c == i_max and am >= 0.5 for c, _le, am in m):
+                pick = cand_res
+                break
+        if pick is not None:
+            (_s, _a, _b, _m, nm, nt), label = pick
+            # V0.24: das Auge-Verdikt auch auf Seite 1 (Summary-Box uebers
+            # Spektrum) - Nutzer-Wunsch 13.12.: "Seite 1, kein Log lesen".
+            if data is not None:
+                _offs = [feats[c][0] - le for c, le, _am in _m]
+                _dev = sum(_offs) / max(1, len(_offs))
+                # 15.12.: auch die MITTLERE ABWEICHUNG (betraeglich) - der
+                # vorzeichenbehaftete Mittelwert kann grosse Einzel-Abweichungen
+                # verstecken (Co60-Fall 15.12.: Th232-Match mit 27 keV Mitte
+                # sah wie -7 keV aus).
+                _mabs = sum(abs(o) for o in _offs) / max(1, len(_offs))
+                data["auto_eye_verdict"] = (label, nm, nt, _a, _dev, _mabs)
+                # 15.12.: die gematchten Merkmale (Position, Literatur-Linie,
+                # Amplitude) mit speichern - die Conclusion hebt das promoote
+                # Verdikt auf diese Signale.
+                data["auto_eye_matches"] = [(float(feats[c][0]), float(le),
+                                             float(_am)) for c, le, _am in _m]
+            print("\n================ VERDIKT-VORSCHLAG (Augen-Layer) "
+                  "================")
+            print(f"  Was das Auge sieht und zuordnet:  {label}  "
+                  f"({nm}/{nt} Linien, drift-tolerant)")
+            print("  (Klassisches Verdikt oben; dieser Block ist die Augen-"
+                  "Zuordnung mit Achsen-Drift-Toleranz.)")
+    print("\n--- Augen-Layer "
+          f"(Smooth {smooth_window}, {len(feats)} sichtbare Merkmale) ---")
+    print("  Merkmale: " + ", ".join(f"{x:.0f}" for x, _y, _h in feats))
+    for (score, a, b, matched, nm, nt), label in res[:3]:
+        ms = ", ".join(f"{feats[c][0]:.0f}->{le:.0f}" for c, le, _a in matched)
+        print(f"  {label:14s} {nm}/{nt}  gain={a:.3f} off={b:+.1f}  [{ms}]")
+    explained = {c for (_s, _a, _b, m, _n, _t), _l in res[:3]
+                 for c, _le, _am in m}
+    unknown = [f"{x:.0f}" for c, (x, _y, _h) in enumerate(feats)
+               if c not in explained]
+    if unknown:
+        print("  ohne Erklaerung: " + ", ".join(unknown))
+
+
 def auto_suggest_spectrum(
     energies: List[float],
     ys: List[float],
@@ -12519,6 +13023,20 @@ def auto_suggest_spectrum(
     # peak; cap unanchored competitors that rely on those same peaks.
     auto_detect_apply_diagnostic_anchors(chains, peaks, model, axis_lo, axis_hi)
     chains.sort(key=lambda c: (-auto_detect_effective(c)[0], str(c["label"])))
+    # 15.12. Fingerprint-Routine (Nutzer): schwache echte Linien der bereits
+    # gestuetzten Reihen/Nuklide gezielt nachsuchen (auto_detect_guided_lines).
+    # Die gefuehrten Linien haängen am Inventar und bekommen im Report ueber ihr
+    # "guided"-Kennzeichen ihren eigenen Signalstatus - die Kandidaten rechnen
+    # NICHT mit ihnen nach: sonst wuerde eine Rausch-Ueberschuss-Linie an einer
+    # vorhergesagten Position dem Kandidaten Punkte einbringen und das Verdikt
+    # verfaelschen (Test 15.12.: Co60 wurde durch guided-Linien zu Th232).
+    _guided = auto_detect_guided_lines(peaks, chains, nuclides, energies, ys,
+                                       smooth_window=smooth_window)
+    if _guided:
+        peaks = peaks + _guided
+        for i, p in enumerate(peaks, start=1):
+            p["na_id"] = f"NA{i}"
+            p["idx"] = float(i - 1)
     rows = auto_detect_signal_rows(peaks, chains, nuclides, min_score=min_score)
     plan = auto_detect_plan(rows, chains, nuclides, min_score=min_score)
     # V0.15: who may claim a signal, which signals are one pattern - and only then
@@ -12558,6 +13076,36 @@ def auto_suggest_spectrum(
               f"{AUTO_XRAY_ENERGY:.0f} keV counts {low_energy_weight:.2f} of a peak "
               f"(usual value 0.35). The candidate scores of this run are therefore not "
               "comparable with the scores of a normal run.")
+    # V0.24 Augen-Layer (Nutzer-Regel 13.12.) - 15.12. VOR den Report gezogen:
+    # Auto Detect 4, die CSV und die Plot-Seiten lesen dieselbe (ggf. promote)
+    # Verdikt, das Log und Tabelle nicht mehr auseinanderlaufen.
+    # (Test 13.12.: App zeigte fuer Lu176_10h Uran; der Augen-Layer nennt Lu176.)
+    try:
+        auto_eye_block(energies, ys, smooth_window, min_half_life,
+                       verdict_header=True, data=data)
+    except Exception:
+        pass
+    # 15.12. Fingerprint-Regel (Nutzer 15.12.): der Augen-Layer ordnet mit
+    # Achsen-Drift-Toleranz zu (Fall Lu176_10h 13.12.: klassisch Th234 auf
+    # gedraeckter Achse, Augen-Layer: Lu176 3/4 bei Gain 0.957). Steht das
+    # Augen-Verdikt fest, wird es als Top-Verdikt in die Conclusion gehoben
+    # (data["eye_promoted"]) - Auto Detect 4, CSV und Plot-Seite zeigen es dann.
+    # Guard (Co60-/U238_weak-Fall): der Augen-Layer kann auch auf Naehe-Treffer
+    # matchen (Th232 bei gain 1.000, off 0.0 - keine Drift-Hypothese, nur
+    # zufaellige Positionsnähe). Promot nur bei EINE ACHSEN-DRIFT-HYPOTHESE
+    # (gain ausserhalb 1.0 +/- 0.02 - der Fall Lu176_10h: gain 0.957),
+    # >= 70 % der Linien getroffen, <= 15 keV mittlere Abweichung, und das
+    # klassische Top gehoert zu einer ANDEREN Zuordnung.
+    _eye = data.get("auto_eye_verdict")
+    if _eye and offers:
+        _elabel, _enm, _ent, _egain, _edev, _emabs = _eye
+        _top = str(offers[0].get("label") or "")
+        if (_enm >= 3 and _ent >= 4 and float(_enm) / float(_ent) >= 0.7
+                and abs(float(_egain) - 1.0) >= 0.02
+                and float(_emabs) <= 15.0 and abs(float(_edev)) <= 30.0
+                and str(_elabel).strip().lower() not in _top.strip().lower()):
+            data["eye_promoted"] = {"label": str(_elabel), "matched": int(_enm),
+                                    "total": int(_ent)}
     auto_detect_console_report(data, smooth_window)
     matched = list(plan.get("matched") or [])
     leftover = list(plan.get("leftover") or [])
@@ -12565,6 +13113,13 @@ def auto_suggest_spectrum(
                  if plan.get("chain_found") else AUTO_NO_CHAIN_TEXT)
     print(f"AUTODETECT\t{len(peaks)}\t{smooth_window}\t{sigma:.2f}\t"
           f"{len(matched)}\t{len(leftover)}\t{chain_txt}")
+    if data.get("eye_promoted"):
+        _elabel, _enm, _ent, _egain, _edev, _emabs = _eye
+        print("AUTOVAR\tE\t" + f"{min(100, 20 * int(_enm)):.0f}" + "\t"
+              + str(_elabel) + "\t-\t-\t"
+              + "(Augen-Layer: " + f"{_enm}/{_ent} Linien, "
+                + f"Gain {_egain:.3f}, Abweichung {_edev:+.1f} keV, "
+                + "drift-tolerante Ketten-Zuordnung)")
     for off in offers:
         print("AUTOVAR\t" + str(off["letter"]) + "\t" + f"{float(off['score']):.0f}" + "\t"
               + str(off["label"]) + "\t"
@@ -13003,8 +13558,19 @@ def save_auto_detect_pages(
              {"head": "FWHM keV", "w": 0.11, "align": "r"},
              {"head": "SNR", "w": 0.09, "align": "r"}, {"head": "what this peak is", "w": 0.31}]
     body1: List[Dict[str, object]] = []
+    unassigned1: List[str] = []
     for row in rows:
         p = row["peak"]
+        # 15.12. (Nutzer-Regel): die Tabelle zeigt wie CSV/Konsole nur
+        # zugeordnete Signale. Nicht zugeordnete Maxima (Shield-Linien,
+        # Unbekanntes, Rausch) stehen in der Notiz - als Signale gefuehrt
+        # werden sie nicht mehr (K40-Fall 15.12.: Nutzer zaehlt 3 Signale,
+        # die Tabelle zeigte 10).
+        if not (row.get("chains") or row.get("nuclides")
+                or row.get("chains_near") or row.get("patterns")
+                or p.get("guided")):
+            unassigned1.append(f"{float(p['x_centroid']):.0f}")
+            continue
         solid = not bool(row["weak"])
         idx = int(p["idx"])
         notes: List[str] = []
@@ -13027,24 +13593,31 @@ def save_auto_detect_pages(
             "bold": solid,
             "box": "top" if float(p.get("snr") or 0.0) > AUTO_FRAME_MIN_SNR else None,
         })
+    notes1: List[str] = [
+        "Bold row = solid signal (integrated SNR at or above "
+        f"{AUTO_STRONG_PEAK_SNR:.1f}); a weak maximum can never score above "
+        f"{AUTO_WEAK_SCORE_CAP:.0f} points and its candidates are printed in normal weight.",
+        f"Framed rows are all signals of this inventory: every maximum whose integrated SNR "
+        f"is above {AUTO_FRAME_MIN_SNR:.1f}. Two weighting rules are applied to every peak, "
+        f"without any claim about what a peak is: a maximum under {AUTO_XRAY_ENERGY:.0f} keV "
+        f"counts {AUTO_XRAY_WEIGHT:.2f} of a peak, a maximum at 511 keV counts "
+        f"{AUTO_ANNIHILATION_WEIGHT:.2f} of a peak. --auto-low-energy-weight 0.35 turns the "
+        "first rule on (it is off by default)."]
+    if unassigned1:
+        # 15.12. (Nutzer-Regel): nicht zugeordnete Maxima sind keine Signale.
+        notes1.append(f"Nicht zugeordnet ({len(unassigned1)} Maxima ohne Kandidaten-"
+                      f"Treffer - Shield-Linien, Unbekanntes oder Rausch, keine "
+                      f"Signale): {', '.join(unassigned1)} keV")
     written += _auto_table_pages(
         pdf_pages,
         "Auto Detect 1 - peak inventory",
         cols1, body1,
-        ["Bold row = solid signal (integrated SNR at or above "
-         f"{AUTO_STRONG_PEAK_SNR:.1f}); a weak maximum can never score above "
-         f"{AUTO_WEAK_SCORE_CAP:.0f} points and its candidates are printed in normal weight.",
-         f"Framed rows are all signals of this inventory: every maximum whose integrated SNR "
-         f"is above {AUTO_FRAME_MIN_SNR:.1f}. Two weighting rules are applied to every peak, "
-         f"without any claim about what a peak is: a maximum under {AUTO_XRAY_ENERGY:.0f} keV "
-         f"counts {AUTO_XRAY_WEIGHT:.2f} of a peak, a maximum at 511 keV counts "
-         f"{AUTO_ANNIHILATION_WEIGHT:.2f} of a peak. --auto-low-energy-weight 0.35 turns the "
-         "first rule on (it is off by default)."],
+        notes1,
         width, height, dpi,
         legend=(f"{len(peaks)} local maxima of the net counts, smoothed with {smooth} bins, "
-                f"noise sigma {float(data.get('sigma') or 0.0):.1f} counts - every peak in "
-                "energy order; the NA numbers are the marks in the spectrum plots and in "
-                "auto_detect.csv"))
+                f"noise sigma {float(data.get('sigma') or 0.0):.1f} counts - listed are the "
+                f"{len(body1)} assigned signals in energy order; the NA numbers are the marks "
+                "in the spectrum plots and in auto_detect.csv"))
 
     def candidate_rows(
         hits: List[Dict[str, object]], below: List[Dict[str, object]],
@@ -13510,6 +14083,54 @@ AUTO_CHAIN_GREEN = "#2ca02c"  # default chain colour in summary
 AUTO_UNASSIGNED_COLOR = "#888888"  # grey for peaks with no assignment
 
 
+def _hex_to_lab(hex_color: str) -> Tuple[float, float, float]:
+    """sRGB-Hex -> CIE L*a*b* (D65-Weisstraum) fuer perceptuelle Farbdistanz.
+
+    15.12. (Nutzer-Wunsch): die Farben auf Seite 1 sollen sich maximal
+    unterscheiden - RGB-Distanz reicht dafuer nicht (grau/braun/orange wirken
+    auf kleinen Boxen-aehnlich), Lab ist perceptuell uniform."""
+    h = str(hex_color or "").lstrip("#")
+    if len(h) != 6:
+        return (0.0, 0.0, 0.0)
+    try:
+        r, g, b = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    except ValueError:
+        return (0.0, 0.0, 0.0)
+
+    def lin(c: float) -> float:
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = lin(r), lin(g), lin(b)
+    x = r * 0.4124564 + g * 0.3575761 + b * 0.1804375
+    y = r * 0.2126729 + g * 0.7151522 + b * 0.0721750
+    z = r * 0.0193339 + g * 0.1191920 + b * 0.9503041
+    x /= 0.95047
+    z /= 1.08883
+
+    def f(t: float) -> float:
+        return t ** (1.0 / 3.0) if t > 0.008856 else 7.787 * t + 16.0 / 116.0
+
+    fx, fy, fz = f(x), f(y), f(z)
+    return (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+
+
+def _auto_max_contrast_colour(used: List[str], pool: List[str]) -> str:
+    """Die Farbe aus pool, die im Lab-Raum am weitesten von ALLEN gebrauchten
+    Farben entfernt ist (max-min-Distanz) - fuer Seiten, auf denen sich die
+    Markierungen maximal unterscheiden sollen (Nutzer-Wunsch 15.12.)."""
+    used_labs = [_hex_to_lab(c) for c in used if c]
+    if not used_labs:
+        return pool[0]
+    best, best_d = pool[0], -1.0
+    for c in pool:
+        lc = _hex_to_lab(c)
+        d = min(math.sqrt(sum((a - b) ** 2 for a, b in zip(lc, lu)))
+                for lu in used_labs)
+        if d > best_d:
+            best, best_d = c, d
+    return best
+
+
 def auto_page1_owners(data: Dict[str, object]) -> List[Dict[str, object]]:
     """The owners the spectrum page shows: overall score at or above the score line.
 
@@ -13731,6 +14352,15 @@ def write_auto_detect_csv(path: str, data: Dict[str, object]) -> None:
 
     for row in rows:
         p = row["peak"]
+        # 15.12. (Nutzer-Regel): die Tabelle zeigt dieselben Signale wie die
+        # Konsole - nur zugeordnete Peaks (Kette/Nuklid/Muster/gefuehrt).
+        # Nicht zugeordnete Maxima (Shield-Linien, Unbekanntes, Rausch) stehen
+        # in der Konsole in der Zeile "Nicht zugeordnet"; hier tauchen sie
+        # nicht als Signale auf. peak_by_na unten liest ALLE Zeilen weiter.
+        if not (row.get("chains") or row.get("nuclides")
+                or row.get("chains_near") or row.get("patterns")
+                or p.get("guided")):
+            continue
         base = [str(row["na_id"]), "weak" if bool(row["weak"]) else "solid",
                 f"{float(p['x_centroid']):.2f}", f"{float(p['x']):.2f}",
                 f"{float(p['height']):.1f}", f"{float(p['fwhm']):.2f}", f"{float(p['snr']):.1f}"]
