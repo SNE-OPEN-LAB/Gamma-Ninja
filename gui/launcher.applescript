@@ -67,13 +67,13 @@ on run
 	-- 3: nothing found -> ask once and remember the answer
 	if helper is "" then
 		try
-			set chosenFolder to POSIX path of (choose folder with prompt "In welchem Ordner liegt Gamma-Ninja? (hard_subtract.py und der Ordner gui/)")
+			set chosenFolder to POSIX path of (choose folder with prompt "Where is Gamma-Ninja located? (hard_subtract.py and the gui/ folder)")
 			set helper to my helperIn(chosenFolder)
 			if helper is not "" then my saveFolder(chosenFolder)
 		end try
 	end if
 	if helper is "" then
-		display alert "Gamma-Ninja" message "Ich habe das Analyseprogramm nicht gefunden. Erwaehnt werden ein Ordner gui/ mit hard_subtract_gui.py und hard_subtract.py daneben." as warning
+		display alert "Gamma-Ninja" message "I could not find the analysis program. Expected: a gui/ folder with hard_subtract_gui.py, and hard_subtract.py next to it." as warning
 		return
 	end if
 	
@@ -84,8 +84,8 @@ on run
 	try
 		do shell script "sh " & quoted form of helper & " --check"
 	on error errText
-		my logLine("check fehlgeschlagen: " & errText, logFile)
-		display alert "Gamma-Ninja" message (errText & return & return & "Projektordner: " & (my projectFolderOf(helper))) as warning
+		my logLine("check failed: " & errText, logFile)
+		display alert "Gamma-Ninja" message (errText & return & return & "Project folder: " & (my projectFolderOf(helper))) as warning
 		return
 	end try
 	

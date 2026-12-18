@@ -4429,7 +4429,7 @@ class InteractiveModeWindow:
                 self.gui.root.clipboard_append(text)
                 self.gui.root.update()   # Inhalt halten, auch wenn das Fenster zu geht
                 try:
-                    self.gui.status_var.set("Signale in die Zwischenablage kopiert")
+                    self.gui.status_var.set("Signals copied to the clipboard")
                 except tk.TclError:
                     pass
             except tk.TclError:

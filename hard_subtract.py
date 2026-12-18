@@ -955,7 +955,7 @@ NONE_TERMS = {
 
 
 def fail(message: str) -> None:
-    print(f"Fehler: {message}", file=sys.stderr)
+    print(f"Error: {message}", file=sys.stderr)
     sys.exit(1)
 
 
@@ -7615,9 +7615,9 @@ def ask_plot_ranges(args: argparse.Namespace) -> List[Tuple[float, float]]:
     ranges = []
     while True:
         r = _ask(
-            "Energiebereich eingeben (z. B. 30-700, oder none): ",
+            "Enter energy range (e.g. 30-700, or none): ",
             parse=parse_range_spec,
-            bad="Bitte im Format 'lo-hi' eingeben, z. B. 30-700.",
+            bad="Please enter the format 'lo-hi', e.g. 30-700.",
         )
         if r is None:
             break
@@ -7878,6 +7878,22 @@ AUTO_ANNIHILATION_TOL = 4.0      # ... window around it
 AUTO_ANNIHILATION_WEIGHT = 0.35  # ... and this weight: 511 keV is in almost every spectrum
 AUTO_XRAY_WEIGHT = 1.00          # off by default: every signal counts in full
                                  # (--auto-low-energy-weight 0.35 restores the old damping)
+# --- 18.12.: Abschirm-Fluoreszenz (Pb-K-X-Roentgen) - das breite Muester ---
+# Die K-X-Roentgen des Blei-Abschirms (72,80/74,97/84,94/87,24 keV) verschmelzen
+# bei NaI-Aufloesung zu EINEM breiten Huegel ueber ~55-110 keV - der "dicke Blob"
+# im unteren Teil des Spektrums (Nutzer-Befund 18.12.: K40 -> Th234, Kr85 ->
+# U234/U236, Co60 -> Rausch-Zuordnungen). Ein Kandidat, der sich NUR auf Maxima
+# unter AUTO_XRAY_ENERGY beweist, bekommt im Vorhandensein dieses Huegels keinen
+# Anspruch dort - ausser eine etablierte Kette oder ein Kandidat mit massiven
+# Linien ueber AUTO_XRAY_ENERGY traegt das Maximum (U238_weak: Pb214 77,1;
+# Uran_20y: die chem-sptd-Linien; Lu176: der Lux-Komplex ueber die Mutter).
+AUTO_SHIELD_LEFT_KEV = (35.0, 55.0)     # Schulter links vom verschmolzenen Pb-K-Komplex
+AUTO_SHIELD_CORE_KEV = (55.0, 110.0)    # der Komplex selbst, mit Detektorbreite
+AUTO_SHIELD_RIGHT_KEV = (110.0, 160.0)  # Schulter rechts davon
+AUTO_SHIELD_BIN_KEV = 2.0               # Plateau-Test-Bins
+AUTO_SHIELD_MIN_EXCESS = 8.0            # Counts/Kanal ueber der hoeheren Schulter...
+AUTO_SHIELD_MIN_EXCESS_SIG = 2.5        # ...oder so viele sqrt-Sigmas des Kern-Niveaus
+AUTO_SHIELD_MIN_PLATEAU = 0.50          # Anteil der Kern-Bins ueber Basis + 2 sigma
 AUTO_MULTI_PEAK_BONUS = 6.0      # per solid peak a candidate covers beyond the first
 AUTO_MULTI_PEAK_CAP = 12.0       # ... and never more than this on top of the score
 AUTO_ESTABLISH_PEAKS = 2         # a chain with this many peaks above the line is established
@@ -8679,6 +8695,97 @@ def auto_apply_low_energy_weight(fraction: float) -> float:
     AUTO_XRAY_WEIGHT = value
     AUTO_XRAY_SCORE_CAP = 100.0 if value >= 0.999 else 66.0
     return AUTO_XRAY_WEIGHT
+
+
+def auto_detect_shield_fluorescence(
+    energies: List[float], ys: List[float]
+) -> Optional[Dict[str, object]]:
+    """The broad Pb K X-ray hump of the shielding, measured on the net spectrum.
+
+    The test is local and conservative (calibrated 18.12. on the TestSpektren):
+    the mean level of the core window (55-110 keV) must stand above BOTH the
+    left (35-55 keV) and the right (110-160 keV) shoulder by a real margin, and
+    the excess must be a PLATEAU - at least AUTO_SHIELD_MIN_PLATEAU of the 2-keV
+    bins above baseline + 2 sigma. A monotonic Compton continuum does not stand
+    above both shoulders (La138, Cs137: rejected), and a single sharp peak on a
+    flat continuum (Am-241 59.5 keV) never forms a plateau that wide. Fires on
+    the spectra with the hump (K40 +109/Kanal, Kr85 +51, Lu176_10h +138 and the
+    chain spectra). Returns the detail dict when the hump is there, None when it
+    is not - when it is not, nothing about the low-energy region changes."""
+    if not energies or not ys or len(energies) != len(ys) or len(ys) < 64:
+        return None
+
+    def _mean(lo: float, hi: float) -> Tuple[float, int]:
+        vals = [float(ys[i]) for i in range(len(ys))
+                if lo <= float(energies[i]) < hi]
+        if not vals:
+            return 0.0, 0
+        return sum(vals) / len(vals), len(vals)
+
+    left, n_left = _mean(*AUTO_SHIELD_LEFT_KEV)
+    core, n_core = _mean(*AUTO_SHIELD_CORE_KEV)
+    right, n_right = _mean(*AUTO_SHIELD_RIGHT_KEV)
+    if n_core < 10 or n_left < 4 or n_right < 4:
+        return None          # spectrum too short for the test - never flag it
+    baseline = max(left, right)
+    excess = core - baseline
+    if excess < max(AUTO_SHIELD_MIN_EXCESS,
+                    AUTO_SHIELD_MIN_EXCESS_SIG * math.sqrt(max(core, 0.0))):
+        return None
+    lo, hi = AUTO_SHIELD_CORE_KEV
+    step = AUTO_SHIELD_BIN_KEV
+    above = total = 0
+    e = lo
+    while e < hi:
+        vals = [float(ys[i]) for i in range(len(ys))
+                if e <= float(energies[i]) < e + step]
+        if vals:
+            m = sum(vals) / len(vals)
+            total += 1
+            if m > baseline + 2.0 * math.sqrt(max(m, 1.0)):
+                above += 1
+        e += step
+    if total < 8 or above / total < AUTO_SHIELD_MIN_PLATEAU:
+        return None
+    return {
+        "excess": float(excess),
+        "core": float(core), "left": float(left), "right": float(right),
+        "plateau": above / total,
+        "detail": (f"core {core:.0f} vs shoulders {left:.0f}/{right:.0f} "
+                   f"counts/channel, {100.0 * above / total:.0f} % plateau"),
+    }
+
+
+def _auto_shield_strip_unanchored(
+    res: Dict[str, object], key: object,
+    peaks: List[Dict[str, float]], model: Optional[ResolutionModel],
+) -> bool:
+    """True when this candidate only proves itself on the shield-fluorescence hump.
+
+    Anchored = at least one solid maximum (SNR >= AUTO_STRONG_PEAK_SNR) above
+    AUTO_XRAY_ENERGY among its own hits - a U chain with its 295/352/609 keV
+    lines, Cs-137 with 662, Lu-176 with 306. X-ray-complement candidates (the Lu
+    K complex) are anchored by their parent's own strong lines instead."""
+    hits = list(res.get("matched") or []) + list(res.get("in_blob") or [])
+    if not hits:
+        return False
+    for h in hits:
+        if (float(h.get("x") or 0.0) >= AUTO_XRAY_ENERGY
+                and float(h.get("snr") or 0.0) >= AUTO_STRONG_PEAK_SNR):
+            return False
+    if str(key) in XRAY_SUPPLEMENT_KEYS:
+        parent = next((p for p, s in NUCLIDE_XRAY_SUPPLEMENTS.items()
+                       if str(s) == str(key)), None)
+        if parent is not None:
+            for pe, pa in (NUCLIDE_RELAMP.get(parent) or []):
+                pe, pa = float(pe), float(pa)
+                if pa < AUTO_STRONG_REL_AMP or pe < AUTO_XRAY_ENERGY:
+                    continue
+                tol = max(2.0, 0.5 * float(model.fwhm(pe)) if model else 0.0)
+                if any(abs(float(p.get("x_centroid") or 0.0) - pe) <= tol
+                       for p in peaks if not bool(p.get("weak"))):
+                    return False
+    return True
 
 
 def auto_detect_resolution_model(
@@ -10319,6 +10426,7 @@ def auto_detect_candidates(
     axis_hi: float,
     *,
     min_half_life_days: float = AUTO_MIN_HALFLIFE_DAYS,
+    shield: Optional[Dict[str, object]] = None,
 ) -> Tuple[List[Dict[str, object]], List[Dict[str, object]], List[Dict[str, object]]]:
     """Score every candidate against the inventory: every decay chain in every
     variant first, then every single nuclide the app knows (the daughters of the
@@ -10342,7 +10450,25 @@ def auto_detect_candidates(
             xray_lines=list(NUCLIDE_XRAY_COMPLEMENTS.get(key) or []),
             strong_signals=strong_named)
         res = auto_detect_match_peaks(groups, peaks, model, fingerprint=fingerprint)
-        res.update(auto_detect_score_candidate(res, peaks, model))
+        # 18.12. Abschirm-Fluoreszenz (Pb-K-X-Roentgen): liegt im Spektrum der
+        # breite Pb-Huegel an, so bekommt ein Kandidat, der sich NUR auf Maxima
+        # unter AUTO_XRAY_ENERGY beweist, dort keinen Anspruch. Die Low-Energy-
+        # Peaks werden fuer DIESEN Kandidaten herausgefiltert und der bestehende
+        # Matcher rechnet alle Score-Felder neu. Ein Anker ueber der X-R-Grenze
+        # (etablierte Ketten, Cs-137 662, Lu-176 306 ...) laesst alles unangetastet.
+        # score_peaks: dieselbe Filterwirkung fuer Score UND Achsen-Notiz - sonst
+        # passt eine Notiz die Linie um ein paarzehn keV und findet den Huegel
+        # wieder (K40-Fall 18.12.: Th234 bei -17,7 keV Notiz auf dem Blob).
+        score_peaks = peaks
+        if shield is not None and _auto_shield_strip_unanchored(res, key, peaks, model):
+            hi_peaks = [p for p in peaks
+                        if float(p.get("x_centroid") or p.get("x") or 0.0)
+                        >= AUTO_XRAY_ENERGY]
+            if hi_peaks:
+                res = auto_detect_match_peaks(groups, hi_peaks, model,
+                                              fingerprint=fingerprint)
+                score_peaks = hi_peaks
+        res.update(auto_detect_score_candidate(res, score_peaks, model))
         # Nutzer-Regel 12.12.2026 (Korrektur nach Befund): LuX gehoert zum
         # Lu176-Set - waere der X-R-Komplex wirklich das Signal eines Lu176-
         # Zerfalls, muessten auch die starken Lu176-Linien sichtbar sein.
@@ -10375,7 +10501,7 @@ def auto_detect_candidates(
             "kind": kind, "key": key, "variant": variant, "label": label,
             "arg": arg, "result": res, "lines": lines, "note": None,
         }
-        note = auto_detect_axis_note_variant(lines, res, peaks, model, axis_lo, axis_hi,
+        note = auto_detect_axis_note_variant(lines, res, score_peaks, model, axis_lo, axis_hi,
                                            strong_signals=strong_named,
                                            fingerprint=fingerprint)
         if note is not None:
@@ -12391,8 +12517,8 @@ def auto_detect_console_report(data: Dict[str, object], smooth_window: int) -> N
             sig_rows.append(row)
         else:
             tail_rows.append(row)
-    print(f"  {len(peaks)} local maxima, {len(sig_rows)} davon zugeordnet "
-          f"(Signale in Energieordnung):")
+    print(f"  {len(peaks)} local maxima, {len(sig_rows)} assigned "
+          f"(signals in energy order):")
     for row in sig_rows:
         p = row["peak"]
         weak = " (weak signal)" if row["weak"] else ""
@@ -13013,13 +13139,18 @@ def auto_suggest_spectrum(
     for i, p in enumerate(peaks, start=1):
         p["na_id"] = f"NA{i}"
     model = auto_detect_resolution_model(peaks, args)
+    # 18.12. Abschirm-Fluoreszenz (Pb-K-X-Roentgen): der breite Huegel im unteren
+    # X-R-Bereich. Liegt er an, bekommt ein Kandidat, der sich nur mit Maxima
+    # unter AUTO_XRAY_ENERGY beweist, dort keinen Anspruch (auto_detect_candidates).
+    shield = auto_detect_shield_fluorescence(energies, ys)
     low_energy_weight = auto_apply_low_energy_weight(
         float(getattr(args, "auto_low_energy_weight", AUTO_XRAY_WEIGHT)))
     min_half_life = float(getattr(args, "auto_min_half_life", AUTO_MIN_HALFLIFE_DAYS))
     if bool(getattr(args, "auto_all_half_lives", False)):
         min_half_life = 0.0
     chains, nuclides, skipped_half_life = auto_detect_candidates(
-        peaks, model, axis_lo, axis_hi, min_half_life_days=min_half_life)
+        peaks, model, axis_lo, axis_hi, min_half_life_days=min_half_life,
+        shield=shield)
     # V0.17: diagnostic anchors – mark chains whose unique line is on a solid
     # peak; cap unanchored competitors that rely on those same peaks.
     auto_detect_apply_diagnostic_anchors(chains, peaks, model, axis_lo, axis_hi)
@@ -13065,6 +13196,7 @@ def auto_suggest_spectrum(
         "skipped_half_life": skipped_half_life,
         "axis_lo": axis_lo,
         "axis_hi": axis_hi,
+        "shield": shield,
     }
     if skipped_half_life:
         names = ", ".join(f"{s['label']} ({s['half_life']})" for s in skipped_half_life[:8])
@@ -13072,6 +13204,13 @@ def auto_suggest_spectrum(
         print(f"\nSingle nuclides left out (half-life below {min_half_life:.0f} days - not "
               f"expected in a sample that has been stored): {names}{more}. Members of a decay "
               "chain are exempt, and --auto-all-half-lives lists every candidate.")
+    if shield:
+        print(f"\nShield fluorescence check: broad Pb K X-ray hump detected in the lower "
+              f"X-ray region ({shield['detail']}). A maximum below {AUTO_XRAY_ENERGY:.0f} keV "
+              f"gets no nuclide or chain claim from this region alone - a candidate needs a "
+              f"solid maximum above {AUTO_XRAY_ENERGY:.0f} keV, or an established chain, to "
+              f"claim a peak there. Unclaimed maxima of the hump stay in the inventory but "
+              f"are reported as unassigned (shield lines), never as signals of a nuclide.")
     if abs(low_energy_weight - 0.35) > 1e-9:
         print(f"\nLow-energy weighting of Auto Detect changed for this run: a maximum under "
               f"{AUTO_XRAY_ENERGY:.0f} keV counts {low_energy_weight:.2f} of a peak "
@@ -16637,7 +16776,7 @@ def main() -> None:
                 f"E^{resolution.exponent:.2f}{extra}"
             )
         print(f"\n--- Chain calibration (RANSAC, polynomial degree 0..{max_deg}) ---")
-        print(f"Peakliste: {len(peak_list)} signifikante Maxima (integrierte SNR >= 5).")
+        print(f"Peak list: {len(peak_list)} significant maxima (integrated SNR >= 5).")
 
         # Kuratiertes Grid: nur vorgegebene Kettenlinien als Anker; fehlende
         # Peaks werden gezielt in der Naehe der Grid-Linie nachgesucht.

@@ -37,22 +37,22 @@ do
 done
 
 if [ -z "$PY" ]; then
-    echo "Kein Python mit matplotlib, numpy, Pillow und tkinter gefunden." >&2
-    echo "Suchreihenfolge war: .venv in diesem Ordner, dann python.org," >&2
+    echo "No Python found that has matplotlib, numpy, Pillow and tkinter." >&2
+    echo "Search order was: .venv in this folder, then python.org," >&2
     echo "Homebrew, /usr/local, ~/venv, /usr/bin/python3." >&2
     echo >&2
-    echo "Pakete in einen vorhandenen Python einbauen (Terminal):" >&2
+    echo "Add the packages to an existing Python (Terminal):" >&2
     echo "    python3 -m pip install matplotlib numpy pillow" >&2
-    echo "Test, der 'libs ok' ausgeben muss:" >&2
+    echo "Test that must print 'libs ok':" >&2
     echo "    python3 -c \"import matplotlib, numpy, PIL, tkinter; print('libs ok')\"" >&2
     echo >&2
-    echo "pip darf nicht schreiben (Homebrew: externally-managed-environment) -" >&2
-    echo "eigene Umgebung in diesem Ordner anlegen; dieser Starter sucht sie zuerst:" >&2
+    echo "pip may not be able to write (Homebrew: externally-managed-environment) -" >&2
+    echo "create your own environment in this folder; this starter looks for it first:" >&2
     echo "    cd \"$ROOT\"" >&2
     echo "    python3 -m venv .venv" >&2
     echo "    .venv/bin/python -m pip install -r requirements.txt" >&2
     echo >&2
-    echo "Fehlt nur tkinter: tkinter gehört zum Python-Installer, nicht zu pip." >&2
+    echo "Only tkinter missing: tkinter comes with the Python installer, not with pip." >&2
     exit 127
 fi
 
