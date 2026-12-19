@@ -170,7 +170,7 @@ Manual Overlay and Auto Detect (Interactive Mode has its own Smooth box) ·
 pages) · 6 Compton pattern analysis - Manual Overlay only (it needs the
 selected nuclides / chain).
 
-![Gamma Ninja GUI](assets/Five.png)
+<img src="assets/Five.png" alt="Gamma Ninja GUI" width="50%">
 
 Below section 1 the **Analysis Options** box holds the three ways to read a
 spectrum: **Interactive Mode** (V0.23, the preferred way), **Manual Overlay**
