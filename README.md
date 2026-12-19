@@ -268,7 +268,7 @@ How it works, step by step:
    selectable variant. The chain is drawn over the spectrum, its lines can
    calibrate the energy axis, and "Scheme page" adds the extra decay-scheme
    page of the dominant series.
-![Gamma Ninja GUI](assets/Six.png)
+<img src="assets/Six.png" alt="Gamma Ninja GUI" width="50%">
 3. **Single nuclides** (sections 3 / 3b) - select one or more nuclides
    (Ctrl/Shift-click), then give each a role: **calibrate** only (its found
    peaks may shift the axis, no ROI/FWHM), **ROI/FWHM** (peak search at its
@@ -276,9 +276,12 @@ How it works, step by step:
    **calibrate + ROI** (both) or **neither** (its lines are drawn as an
    overlay only). Without a chain, only a nuclide marked "calibrate" moves
    the axis.
+<img src="assets/Six_2.png" alt="Gamma Ninja GUI" width="50%">
+<img src="assets/Seven_2.png" alt="Gamma Ninja GUI" width="50%">
 4. **Smoothing** (section 4), **plot ranges** (section 5 - every range
    becomes one PDF page, "Log-scale views" adds log versions) and **Compton
    pattern analysis** (section 6, off by default) shape the report.
+<img src="assets/Seven.png" alt="Gamma Ninja GUI" width="50%">
 5. **"Manual Overlay"** starts the run: the engine subtracts the background
    (negative net counts can be clipped to 0), searches the peaks of the
    selected chain and nuclides, calibrates the axis over the calibration
