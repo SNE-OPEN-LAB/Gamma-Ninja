@@ -160,21 +160,27 @@ requirements.txt  LICENSE   install list, license
 
 ## Menus and settings in short
 
-1 spectra in `INPUT` · 2 decay chain (overlay + calibration) · 3 single
+1 spectra in `INPUT` (all modes) · 2 decay chain (overlay + calibration) -
+Manual Overlay only (Auto Detect checks every chain itself) · 3 single
 nuclides with a role each (ROI/FWHM, calibrate - both tick boxes independent,
-calibrate alone = axis anchor without ROI/FWHM - or neither = overlay) ·
-4 smoothing ·
-5 plot ranges and log views · 6 Compton pattern analysis.
+calibrate alone = axis anchor without ROI/FWHM - or neither = overlay) -
+Manual Overlay only (Auto Detect checks every nuclide itself) · 4 smoothing -
+Manual Overlay and Auto Detect (Interactive Mode has its own Smooth box) ·
+5 plot ranges and log views - all three modes (Interactive Mode: the report
+pages) · 6 Compton pattern analysis - Manual Overlay only (it needs the
+selected nuclides / chain).
 Below section 1 the **Analysis Options** box holds the three ways to read a
-spectrum: **Auto Detect**, **Manual Overlay** (the old "Run analysis") and
-**Interactive Mode** (V0.23). "Dark output", "Open PDF afterwards" and
+spectrum: **Interactive Mode** (V0.23, the preferred way), **Manual Overlay**
+(the old "Run analysis") and **Auto Detect** (top to bottom, in that order).
+"Dark output", "Open PDF afterwards" and
 "Matrix mode" (green on black) sit in the top-right row of the window.
 Preview of every PDF page in the window · File / Settings / Help menus.
 
 ## Interactive Mode (V0.23)
 
-Interactive Mode is for the spectrum you want to read yourself: the net
-spectrum opens in its own window and you decide signal by signal what it is.
+**This is the preferred way to analyze a spectrum.** Interactive Mode is for
+the spectrum you want to read yourself: the net spectrum opens in its own
+window and you decide signal by signal what it is.
 Nothing is assigned or fitted automatically - you mark, identify and calibrate,
 and the app writes a report of what you found.
 
@@ -241,7 +247,51 @@ The window's own "Smooth" box (top bar, same list as section 4) and section
 work happens at the mouse. Closing the window with X discards the session at
 once - it is taken as a deliberate cancel, no confirmation dialog.
 
+## Manual Overlay
+
+The classic way (formerly "Run analysis"): you set up what the engine should
+look for - decay chain, single nuclides and their roles - and it evaluates
+the spectrum in one run.
+
+How it works, step by step:
+
+1. **Spectra in `INPUT`** (section 1) - two .csv files; the one with more
+   total counts becomes the sample, the other the background ("Swap roles"
+   reverses that). A background spectrum is required - without one the
+   results may be wrong or the run may fail.
+2. **Decay chain** (section 2, optional) - none / Th232 / U238 / U235 with a
+   selectable variant. The chain is drawn over the spectrum, its lines can
+   calibrate the energy axis, and "Scheme page" adds the extra decay-scheme
+   page of the dominant series.
+3. **Single nuclides** (sections 3 / 3b) - select one or more nuclides
+   (Ctrl/Shift-click), then give each a role: **calibrate** only (its found
+   peaks may shift the axis, no ROI/FWHM), **ROI/FWHM** (peak search at its
+   lines: area and width into the table and `roi.csv`, the axis stays),
+   **calibrate + ROI** (both) or **neither** (its lines are drawn as an
+   overlay only). Without a chain, only a nuclide marked "calibrate" moves
+   the axis.
+4. **Smoothing** (section 4), **plot ranges** (section 5 - every range
+   becomes one PDF page, "Log-scale views" adds log versions) and **Compton
+   pattern analysis** (section 6, off by default) shape the report.
+5. **"Manual Overlay"** starts the run: the engine subtracts the background
+   (negative net counts can be clipped to 0), searches the peaks of the
+   selected chain and nuclides, calibrates the axis over the calibration
+   markers and evaluates the ROI/FWHM regions.
+6. **The result** lands in `OUTPUT`: a PDF named for its content
+   (`2026-11-18_Eu155+K40_U238-sec.pdf`), `net.csv`, `roi.csv`, the page
+   preview in the window and the log below it. "Open PDF afterwards"
+   (top-right) opens the PDF right away.
+
+With nothing selected (no chain, no nuclide) only the plain peak search
+runs.
+
 ## Auto Detect
+
+**Auto Detect is of experimental nature.** Building an algorithm that assigns
+the radionuclides beyond any doubt is very hard; the results depend heavily on
+the SNR of the spectrum and on the detector calibration. Treat its results
+with caution and verify them yourself - the recommendation is to use
+**Interactive Mode** instead.
 
 "Auto Detect" (in the Analysis Options box) needs no selection at all. It works in
 one fixed order, shows what it finds and **applies nothing**: no fit, no ROI, no

@@ -221,6 +221,34 @@ def window_shows_dark(root: "tk.Misc") -> bool:
 
 COMPTON_MODES = ("robust", "sensitive")
 
+# 19.12. (Nutzer-Wunsch): Farb-Dots fuer die drei Analyse-Modi - Gruen =
+# Interactive Mode, Orange = Manual Overlay, Rot = Auto Detect. Ein Dot vor
+# jedem Startknopf in der "Analysis Options"-Box; in den Sektionen 2-6 steht
+# hinter der Relevant-Hinzeil die Dot-Reihenfolge der Modi, fuer die die
+# Sektion gilt.
+MODE_DOT_GREEN = "#22aa22"
+MODE_DOT_ORANGE = "#ff8800"
+MODE_DOT_RED = "#dd2222"
+
+
+def _mode_dot(parent, color: str, size: int = 18) -> ttk.Label:
+    """Kleiner kreisruender Farbpunkt (schwarzer Kreis U+25CF in Mode-Farbe).
+    19.12. (Nutzer-Wunsch): Doppelt so gross wie anfangs (9 -> 18)."""
+    return ttk.Label(parent, text="\u25CF", foreground=color,
+                     font=("Helvetica", size, "bold"))
+
+
+def _mode_relevance_note(parent_frame, text: str, mode_colors=()) -> None:
+    """19.12. (Nutzer-Wunsch): kleine graue Zeile in einer Sektion, die sagt,
+    fuer welchen Analyse-Modus die Sektion relevant ist (Manual Overlay /
+    Auto Detect / Interactive Mode) - und die Farb-Dots der Modi dahinter."""
+    row = ttk.Frame(parent_frame)
+    row.pack(anchor="w", padx=8, pady=(2, 0))
+    ttk.Label(row, text=text, foreground="#555555",
+              font=("Helvetica", 8, "italic")).pack(side="left")
+    for color in mode_colors:
+        _mode_dot(row, color, size=16).pack(side="left", padx=(4, 0))
+
 
 SMOOTH_CHOICES: List[Optional[int]] = [5, 15, 30, 45, 60, 120]
 DEFAULT_SMOOTH: Optional[int] = 30
@@ -509,7 +537,10 @@ class GammaGui:
         self.smooth_var = tk.StringVar(value=str(DEFAULT_SMOOTH) if DEFAULT_SMOOTH else "none")
         self.open_pdf_var = tk.BooleanVar(value=True)
         self.auto_fresh_var = tk.BooleanVar(value=False)   # Auto Detect: short-lived
-        self.compton_var = tk.BooleanVar(value=True)
+        # 19.12. (Nutzer-Wunsch): Compton-Standard AUS - wer das Paket von
+        # GitHub laedt hat keine gui_settings.json und bekommt die Defaults:
+        # die Sektion-6-Checkbox soll beim ersten Benutzen aus sein.
+        self.compton_var = tk.BooleanVar(value=False)
         self.compton_mode_var = tk.StringVar(value=COMPTON_MODES[0])
         self.dark_var = tk.BooleanVar(value=True)     # dark output is the default look
         self.matrix_var = tk.BooleanVar(value=False)  # V0.23 matrix mode (green on black)
@@ -785,8 +816,51 @@ class GammaGui:
         opts = ttk.LabelFrame(parent, text="Analysis Options")
         opts.pack(fill="x", **pad)
 
+        # 19.12. (Nutzer-Wunsch): Reihenfolge der drei Modi umgestellt -
+        # Interactive Mode oben (bevorzugter Weg), Manual Overlay, Auto Detect
+        # zuletzt. Die Variablen/Buttons behalten ihre Namen.
+        box_c = ttk.Frame(opts)
+        box_c.pack(fill="x", padx=6, pady=(4, 0))
+        # 19.12. (Nutzer-Wunsch): grüner Farb-Dot vor dem Startknopf -
+        # Gruen = Interactive Mode.
+        _mode_dot(box_c, MODE_DOT_GREEN).pack(side="left", padx=(2, 5))
+        self.interactive_button = ttk.Button(
+            box_c, text="Interactive Mode", command=self._start_interactive)
+        self.interactive_button.pack(side="left")
+        ttk.Label(
+            opts,
+            text=("Interactive Mode: the net spectrum in a window with pan and zoom - "
+                  "hover shows the likely nuclides with a score. A LEFT DOUBLE-CLICK "
+                  "sets a new mark on free spectrum or opens the editor for an existing "
+                  "one (NA1, NA2, ...): assign a candidate or type one in, calibrate on "
+                  "the signal. A left PRESS-AND-HOLD drag draws the selection box over "
+                  "several marks (info window with Done/Delete); dragging a mark moves "
+                  "it. The window's 'Smooth' box (top bar) and section 5 shape the PDF "
+                  "report - section 4 does not apply here."),
+            wraplength=390, foreground="#555555", justify="left").pack(
+            anchor="w", padx=12, pady=(2, 6))
+
+        box_b = ttk.Frame(opts)
+        box_b.pack(fill="x", padx=6, pady=(0, 0))
+        # 19.12. (Nutzer-Wunsch): oranger Farb-Dot vor dem Startknopf -
+        # Orange = Manual Overlay.
+        _mode_dot(box_b, MODE_DOT_ORANGE).pack(side="left", padx=(2, 5))
+        self.start_button = ttk.Button(box_b, text="Manual Overlay",
+                                       command=self._start_run)
+        self.start_button.pack(side="left")
+        ttk.Label(
+            opts,
+            text=("Manual Overlay: you pick decay chain and nuclides with their roles "
+                  "(ROI / calibrate / overlay) and the engine evaluates them. "
+                  "May need inputs in sections 2, 3, 4, 5 and 6."),
+            wraplength=390, foreground="#555555", justify="left").pack(
+            anchor="w", padx=12, pady=(2, 6))
+
         box_a = ttk.Frame(opts)
-        box_a.pack(fill="x", padx=6, pady=(4, 0))
+        box_a.pack(fill="x", padx=6, pady=(0, 0))
+        # 19.12. (Nutzer-Wunsch): roter Farb-Dot vor dem Startknopf -
+        # Rot = Auto Detect.
+        _mode_dot(box_a, MODE_DOT_RED).pack(side="left", padx=(2, 5))
         self.auto_button = ttk.Button(box_a, text="Auto Detect",
                                       command=self._start_auto_run)
         self.auto_button.pack(side="left")
@@ -813,40 +887,11 @@ class GammaGui:
             wraplength=390, foreground="#555555", justify="left").pack(
             anchor="w", padx=12, pady=(2, 6))
 
-        box_b = ttk.Frame(opts)
-        box_b.pack(fill="x", padx=6, pady=(0, 0))
-        self.start_button = ttk.Button(box_b, text="Manual Overlay",
-                                       command=self._start_run)
-        self.start_button.pack(side="left")
-        ttk.Label(
-            opts,
-            text=("Manual Overlay: you pick decay chain and nuclides with their roles "
-                  "(ROI / calibrate / overlay) and the engine evaluates them. "
-                  "May need inputs in sections 2, 3, 4, 5 and 6."),
-            wraplength=390, foreground="#555555", justify="left").pack(
-            anchor="w", padx=12, pady=(2, 6))
-
-        box_c = ttk.Frame(opts)
-        box_c.pack(fill="x", padx=6, pady=(0, 0))
-        self.interactive_button = ttk.Button(
-            box_c, text="Interactive Mode", command=self._start_interactive)
-        self.interactive_button.pack(side="left")
-        ttk.Label(
-            opts,
-            text=("Interactive Mode: the net spectrum in a window with pan and zoom - "
-                  "hover shows the likely nuclides with a score. A LEFT DOUBLE-CLICK "
-                  "sets a new mark on free spectrum or opens the editor for an existing "
-                  "one (NA1, NA2, ...): assign a candidate or type one in, calibrate on "
-                  "the signal. A left PRESS-AND-HOLD drag draws the selection box over "
-                  "several marks (info window with Done/Delete); dragging a mark moves "
-                  "it. The window's 'Smooth' box (top bar) and section 5 shape the PDF "
-                  "report - section 4 does not apply here."),
-            wraplength=390, foreground="#555555", justify="left").pack(
-            anchor="w", padx=12, pady=(2, 6))
-
         # --- 2 Decay chain --------------------------------------------
         sec2 = ttk.LabelFrame(parent, text="2 · Decay chain (overlay + calibration)")
         sec2.pack(fill="x", **pad)
+        _mode_relevance_note(sec2, "Manual Overlay only (Auto Detect checks every chain itself)",
+                             (MODE_DOT_ORANGE,))
         ttk.Radiobutton(sec2, text="no decay chain", value="none",
                         variable=self.chain_var, command=self._on_chain_change).pack(
             anchor="w", padx=8, pady=(4, 0))
@@ -884,6 +929,8 @@ class GammaGui:
         # --- 3 Single nuclides -------------------------------------------
         sec3 = ttk.LabelFrame(parent, text="3 · Single nuclides (multi-select)")
         sec3.pack(fill="both", expand=False, **pad)
+        _mode_relevance_note(sec3, "Manual Overlay only (Auto Detect checks every nuclide itself)",
+                             (MODE_DOT_ORANGE,))
         filter_row = ttk.Frame(sec3)
         filter_row.pack(fill="x", padx=6, pady=(4, 2))
         ttk.Label(filter_row, text="Search:").pack(side="left")
@@ -936,6 +983,7 @@ class GammaGui:
         # overlay. Nothing ticked = no calibration at all.
         sec3b = ttk.LabelFrame(parent, text="3b · Selected nuclides: calibrate / measure / overlay")
         sec3b.pack(fill="x", **pad)
+        _mode_relevance_note(sec3b, "Manual Overlay only", (MODE_DOT_ORANGE,))
         self.nuc_role_note = ttk.Label(
             sec3b,
             text=("One row per selected nuclide.\n"
@@ -970,6 +1018,8 @@ class GammaGui:
         # --- 4 Smoothing ------------------------------------------------
         sec4 = ttk.LabelFrame(parent, text="4 · Smoothing (--smooth)")
         sec4.pack(fill="x", **pad)
+        _mode_relevance_note(sec4, "Manual Overlay + Auto Detect (Interactive Mode has its own Smooth box)",
+                             (MODE_DOT_ORANGE, MODE_DOT_RED))
         smooth_row = ttk.Frame(sec4)
         smooth_row.pack(fill="x", padx=8, pady=4)
         ttk.Radiobutton(smooth_row, text="none", value="none",
@@ -981,6 +1031,8 @@ class GammaGui:
         # --- 5 Plot ranges ---------------------------------------------
         sec5 = ttk.LabelFrame(parent, text="5 · Plot ranges (zoom, keV) and log views")
         sec5.pack(fill="x", **pad)
+        _mode_relevance_note(sec5, "All three modes (Interactive Mode: the report pages)",
+                             (MODE_DOT_GREEN, MODE_DOT_ORANGE, MODE_DOT_RED))
         range_lists = ttk.Frame(sec5)
         range_lists.pack(fill="x", padx=6, pady=(4, 2))
         self.range_listbox = tk.Listbox(range_lists, height=4, font=("Menlo", 10),
@@ -1034,6 +1086,8 @@ class GammaGui:
         # "Open PDF afterwards" moved to the top-right output row.
         sec6 = ttk.LabelFrame(parent, text="6 · Compton pattern analysis")
         sec6.pack(fill="x", **pad)
+        _mode_relevance_note(sec6, "Manual Overlay only (needs the selected nuclides / chain)",
+                             (MODE_DOT_ORANGE,))
         comp_row = ttk.Frame(sec6)
         comp_row.pack(fill="x", padx=8, pady=(4, 2))
         self.compton_box = ttk.Checkbutton(comp_row, text="Compton pattern analysis",
@@ -2932,7 +2986,7 @@ class GammaGui:
                 self.ranges = parsed
         self.log_plot_var.set(bool(data.get("log_plot", False)))
         self.open_pdf_var.set(bool(data.get("open_pdf", True)))
-        self.compton_var.set(bool(data.get("compton", True)))
+        self.compton_var.set(bool(data.get("compton", False)))
         mode = str(data.get("compton_mode") or COMPTON_MODES[0]).strip().lower()
         self.compton_mode_var.set(mode if mode in COMPTON_MODES else COMPTON_MODES[0])
         self.dark_var.set(bool(data.get("dark", False)))

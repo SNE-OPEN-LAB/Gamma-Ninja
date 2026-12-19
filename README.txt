@@ -83,19 +83,26 @@ folder - a changed line takes effect immediately.
 
 3. HOW TO USE IT, IN SHORT STEPS
 --------------------------------
-The form on the left is grouped into sections 1 to 6; below them the start
-row and the Auto Detect button:
+The form on the left is grouped into sections 1 to 6:
 
   1 Spectra in the INPUT folder
      Put two .csv files into INPUT; the one with more total counts becomes
      the sample, the other the background. "Swap roles" reverses that.
      "Open INPUT folder" (File menu) opens the folder.
 
+     Right below section 1 the window shows the "Analysis Options" box: it
+     lists the three ways to read a spectrum - Interactive Mode, Manual
+     Overlay and Auto Detect. The explanation of these three modes follows
+     further below (sections "Interactive Mode", "Manual Overlay" and
+     "Auto Detect").
+
   2 Decay chain (overlay + calibration)
      none / Th232 / U238 / U235, variant selectable. A chain calibrates the
      axis and draws every line of the series. "Scheme page" adds the extra
      page with the dominant chain (half-lives, alpha and beta arrows, the
      gamma lines used in this run marked in gold).
+     Relevant for Manual Overlay only: Auto Detect checks every chain on its
+     own; Interactive Mode does not use it.
 
   3 Single nuclides (multi-select)
      Click the nuclides you want, Ctrl/Shift-click for several ones.
@@ -109,14 +116,20 @@ row and the Auto Detect button:
                          and the peaks may shift the energy axis
         neither          lines in the plot only, no evaluation (overlay)
      Without a chain, only a nuclide that says "calibrate" moves the axis.
+     Relevant for Manual Overlay only: Auto Detect checks every nuclide on
+     its own; Interactive Mode does not use it.
 
   4 Smoothing (--smooth)
      5 / 15 / 30 / 45 / 60 / 120 or none (none = raw spectrum).
+     Relevant for Manual Overlay and Auto Detect; Interactive Mode has its
+     own Smooth box in the window (section 4 does not apply there).
 
   5 Plot ranges (zoom, keV) and log views
      Every range becomes one PDF page; add ranges, remove unwanted ones.
      "Log-scale views" adds a version with a logarithmic counts axis to
      every range - the linear pages stay as they are.
+     Relevant for all three modes: Manual Overlay and Auto Detect use them
+     for the PDF pages; Interactive Mode uses them for the report pages.
 
   6 Compton pattern analysis
      Compton analysis on/off, sensitivity "robust" (clear edges only) or
@@ -125,10 +138,19 @@ row and the Auto Detect button:
      ("Dark output" and "Open PDF afterwards" are app-wide switches and sit
      in V0.23 in the top-right row of the window, above the preview buttons;
      section 6 is the Compton pattern alone.)
+     Relevant for Manual Overlay only: it needs the selected nuclides or
+     chain; Auto Detect and Interactive Mode do not use it.
 
   Analysis Options (below section 1)
      The three buttons decide how the spectrum is read; all three write a
-     result PDF into OUTPUT.
+     result PDF into OUTPUT. They appear top to bottom in this order:
+     Interactive Mode, Manual Overlay, Auto Detect.
+
+     "Interactive Mode" is the preferred way to analyze a spectrum: it
+     opens the net spectrum in its own window with pan and zoom; you mark
+     the signals with the mouse (see below). The window's own Smooth box
+     and section 5 only shape the PDF report of this mode - the peak
+     selection itself happens at the mouse.
 
      "Manual Overlay" (formerly "Run analysis") does the work: a result PDF
      named for its content (OUTPUT/2026-11-18_Eu155+K40_U238-sec.pdf),
@@ -137,50 +159,14 @@ row and the Auto Detect button:
      May need inputs in sections 2, 3, 4, 5 and 6.
 
      "Auto Detect" runs without any entry and without any fit (see below).
-     May need inputs in sections 4 & 5.
-
-     "Interactive Mode" opens the net spectrum in its own window with pan
-     and zoom; you mark the signals with the mouse (see below). Sections
-     4 & 5 only shape the PDF report of this mode - the peak selection
-     itself happens at the mouse.
-
-  Auto Detect (in the Analysis Options box)
-     Runs without any entry and without any fit. It searches the net spectrum
-     (net counts smoothed with 30 bins) for every local maximum and numbers them
-     NA1, NA2, NA3 ... - the same numbers mark the peaks in the spectrum plot
-     ("NA1 - 83 keV"). Then the fixed order: first every NA peak against the
-     decay chains - a series is a fingerprint - with a peak score from 0 to 100;
-     above 70 points the peak belongs to that chain, below it the report says
-     "no chain match found". After that every peak the chains did not explain,
-     one by one (NA1, NA2, ...), against the gamma lines of the known nuclides,
-     and - new in V0.15 - the patterns: a nuclide with two or more strong lines in
-     the measured axis is judged with its whole pattern, the other signals of the
-     same nuclide are searched for, a companion is worth +8 points (max +16) and a
-     strong line of the pattern that carries no signal costs 18 points (max -40).
-     Finally the summary in two parts: the decay chain that was found, with
-     all the signals it claims (a chain claims only when at least two of its lines
-     stand above the score line), and the signals no chain explains, each with its
-     most probable isotope. No calibration, no ROI, no FWHM evaluation, no fit:
-     Auto Detect indicates. Everything it found is in the result PDF, on the
-     table pages "Auto Detect 1 - peak inventory", "Auto Detect 2 - cross-check
-     with the decay chains", "Auto Detect 3 - peaks without a chain match,
-     against the single nuclides", "Auto Detect 3b - signals that belong together
-     (pattern of one nuclide)", "Auto Detect 4a - the decay chain found, with
-     all its signals" and "Auto Detect 4b - the signals that belong to no chain"
-     (4a is skipped when no chain was found), and in auto_detect.csv: solid
-     signals in bold, the most probable hits framed in colour, a half-life column,
-     and the best candidate of every peak named even when it stays below the
-     score line. The window itself shows no candidates - you read the PDF and
-     pick your nuclide there.
-     The checkmark next to the Auto Detect button ("also short-lived
-     nuclides (fresh samples)") adds the nuclides with a half-life under a
-     year, which are otherwise left out because a stored sample no longer
-     holds them.
+     It is of experimental nature - handle its results with caution and
+     prefer Interactive Mode. May need inputs in sections 4 & 5.
 
   Interactive Mode (V0.23, in the Analysis Options box)
-     For the spectrum you want to read yourself: the net spectrum opens in
-     its own window and you decide signal by signal what it is. Nothing is
-     assigned or fitted automatically.
+     The preferred way to analyze a spectrum. For the spectrum you want to
+     read yourself: the net spectrum opens in its own window and you decide
+     signal by signal what it is. Nothing is assigned or fitted
+     automatically.
 
      Look around: pan with the right or middle mouse button (drag), zoom
      with the wheel, "Reset view" restores the view, "Reset calibration"
@@ -253,6 +239,76 @@ row and the Auto Detect button:
      section 4 does not apply here; the peak work happens at the mouse.
      Closing the window with X discards the session at once - it is taken
      as a deliberate cancel, no confirmation dialog.
+
+  Manual Overlay (in the Analysis Options box)
+     The classic way (formerly "Run analysis"): you set up what the engine
+     should look for and it evaluates the spectrum in one run.
+     Step by step:
+     1. Spectra in the INPUT folder (section 1): two .csv files, the one
+        with more total counts becomes the sample, the other the background
+        ("Swap roles" reverses that). A background spectrum is required -
+        without one the results may be wrong or the run may fail.
+     2. Decay chain (section 2, optional): none / Th232 / U238 / U235 with
+        a selectable variant. The chain is drawn over the spectrum, its
+        lines can calibrate the energy axis, "Scheme page" adds the extra
+        decay-scheme page of the dominant series.
+     3. Single nuclides (sections 3 / 3b): select one or more nuclides
+        (Ctrl/Shift-click) and give each a role - "calibrate" only (its
+        found peaks may shift the axis, no ROI/FWHM), "ROI/FWHM" (peak
+        search at its lines: area and width in the table and roi.csv, the
+        axis stays), "calibrate + ROI" (both) or "neither" (lines drawn as
+        an overlay only). Without a chain, only a nuclide marked
+        "calibrate" moves the axis.
+     4. Smoothing (section 4), plot ranges (section 5 - one PDF page per
+        range, "Log-scale views" adds log versions) and Compton pattern
+        analysis (section 6, off by default) shape the report.
+     5. "Manual Overlay" starts the run: the engine subtracts the
+        background (negative net counts can be clipped to 0), searches the
+        peaks of the selected chain and nuclides, calibrates the axis over
+        the calibration markers and evaluates the ROI/FWHM regions.
+     6. The result lands in OUTPUT: a PDF named for its content (e.g.
+        2026-11-18_Eu155+K40_U238-sec.pdf), net.csv, roi.csv, the page
+        preview in the window and the log below it. "Open PDF afterwards"
+        (top-right) opens the PDF right away.
+     With nothing selected (no chain, no nuclide) only the plain peak
+     search runs.
+
+  Auto Detect (in the Analysis Options box)
+     Experimental nature: building an algorithm that assigns the
+     radionuclides beyond any doubt is very hard. The result depends heavily
+     on the SNR and on the detector calibration - treat it with caution and
+     verify it yourself; the recommendation is to use Interactive Mode.
+     Runs without any entry and without any fit. It searches the net spectrum
+     (net counts smoothed with 30 bins) for every local maximum and numbers them
+     NA1, NA2, NA3 ... - the same numbers mark the peaks in the spectrum plot
+     ("NA1 - 83 keV"). Then the fixed order: first every NA peak against the
+     decay chains - a series is a fingerprint - with a peak score from 0 to 100;
+     above 70 points the peak belongs to that chain, below it the report says
+     "no chain match found". After that every peak the chains did not explain,
+     one by one (NA1, NA2, ...), against the gamma lines of the known nuclides,
+     and - new in V0.15 - the patterns: a nuclide with two or more strong lines in
+     the measured axis is judged with its whole pattern, the other signals of the
+     same nuclide are searched for, a companion is worth +8 points (max +16) and a
+     strong line of the pattern that carries no signal costs 18 points (max -40).
+     Finally the summary in two parts: the decay chain that was found, with
+     all the signals it claims (a chain claims only when at least two of its lines
+     stand above the score line), and the signals no chain explains, each with its
+     most probable isotope. No calibration, no ROI, no FWHM evaluation, no fit:
+     Auto Detect indicates. Everything it found is in the result PDF, on the
+     table pages "Auto Detect 1 - peak inventory", "Auto Detect 2 - cross-check
+     with the decay chains", "Auto Detect 3 - peaks without a chain match,
+     against the single nuclides", "Auto Detect 3b - signals that belong together
+     (pattern of one nuclide)", "Auto Detect 4a - the decay chain found, with
+     all its signals" and "Auto Detect 4b - the signals that belong to no chain"
+     (4a is skipped when no chain was found), and in auto_detect.csv: solid
+     signals in bold, the most probable hits framed in colour, a half-life column,
+     and the best candidate of every peak named even when it stays below the
+     score line. The window itself shows no candidates - you read the PDF and
+     pick your nuclide there.
+     The checkmark next to the Auto Detect button ("also short-lived
+     nuclides (fresh samples)") adds the nuclides with a half-life under a
+     year, which are otherwise left out because a stored sample no longer
+     holds them.
 
   Preview on the right
      Change pages with the two arrow buttons in the preview header or in
