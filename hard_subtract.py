@@ -15816,6 +15816,10 @@ def interactive_report(
     table_rows: List[List[str]] = []
     deg = int(fit.get("degree", 0)) if fit else -1
     calib_short = {0: "offset", 1: "linear"}.get(deg, "raw" if deg < 0 else f"poly{deg}")
+    # 22.12. (Nutzer-Wunsch): die Spalte "Best candidates" erscheint nur,
+    # wenn Markierungen ohne Nuklid-Auswahl existieren - bei vollstaengiger
+    # Auswahl ist sie ueberfluessig.
+    has_unassigned = any(not m.get("nuclide") for m in marks)
     for m in sorted(marks, key=lambda d: float(d.get("x", 0.0))):
         na = str(m.get("na") or "NA?")
         cx_raw = float(m.get("x", 0.0))
@@ -15873,25 +15877,34 @@ def interactive_report(
                 nuclide_key=(str(key) if key else None)))
             fwhm_txt, roi_txt = "-", "-"
         lit_txt = f"{float(line):.1f}" if line is not None else "-"
-        row = [na, lbl + (" (cal)" if m.get("calibrate") else ""),
+        # 22.12. (Nutzer-Wunsch): die NA-Spalte entfaellt (Redundanz) -
+        # nicht ausgewaehlte Markierungen stehen in der Signal-Spalte unter
+        # ihrem NA-Namen (lbl faellt auf na zurueck), die NA-Information
+        # bleibt fuer den Nutzer sichtbar.
+        row = [lbl + (" (cal)" if m.get("calibrate") else ""),
                lit_txt,
                f"{centroid:.1f}",
                f"{delta:+.1f}" if delta is not None else "-",
                calib_short, fwhm_txt, roi_txt]
-        if selected:
-            row.append("")
-        else:
-            cands = interactive_candidates_at(centroid, model, limit=3)
-            row.append("; ".join(
-                f"{c['label']} {float(c['line']):.1f} ({float(c['score']):.0f}, "
-                f"{float(c['delta']):+.1f})" for c in cands) or "-")
+        if has_unassigned:
+            if selected:
+                row.append("")
+            else:
+                cands = interactive_candidates_at(centroid, model, limit=3)
+                row.append("; ".join(
+                    f"{c['label']} {float(c['line']):.1f} ({float(c['score']):.0f}, "
+                    f"{float(c['delta']):+.1f})" for c in cands) or "-")
         table_rows.append(row)
-    table_cols = ["NA", "Signal", "Literatur [keV]", "Centroid [keV]", "Delta [keV]", "Calib",
-                  "FWHM [keV]", "ROI counts", "Best candidates (score, delta keV)"]
+    table_cols = ["Signal", "Literatur [keV]", "Centroid [keV]", "Delta [keV]", "Calib",
+                  "FWHM [keV]", "ROI counts"]
+    if has_unassigned:
+        table_cols.append("Best candidates (score, delta keV)")
     table_title = ("Interactive signals   (delta = literature line - centroid; "
                    "Calib = offset / linear / poly; FWHM and ROI only for the "
-                   "ROI+FWHM display mode; an NA without a selection lists its "
-                   "best candidates with score)")
+                   "ROI+FWHM display mode"
+                   + ("; an NA without a selection lists its best candidates "
+                      "with score" if has_unassigned else "")
+                   + ")")
     for m in marks:
         nm = (nuclide_label(str(m["nuclide"])) if m.get("nuclide")
               else "no selection")
@@ -15968,35 +15981,37 @@ def interactive_report(
                   "interactive + log", y_log=True)
         print("Log views as extra plot pages (spec log_plot).")
 
-    sel_keys = sorted({str(m["nuclide"]) for m in marks
-                       if m.get("nuclide") and str(m["nuclide"]) in NUCLIDES})
-    if sel_keys:
+    # 22.12. (Nutzer-Wunsch): Zerfallsschemata im interaktiven Report werden
+    # NUR durch die manuelle Auswahl im PDF-preferences-Panel-added (spec
+    # scheme_nuclides / scheme_chains) - die automatische Ableitung aus den
+    # Markierungen (Nuklide + ihre Ketten, V0.23) ist entfernt. Die Ketten-
+    # Variante folgt der spec chain_variants-Wahl, sonst der ersten Variante.
+    sel_nuc = [str(k) for k in (spec.get("scheme_nuclides") or [])]
+    if sel_nuc:
         try:
             n_nuc = append_nuclide_scheme_pages(
-                sel_keys, pdf_pages, output_dir, stem, "pdf", width, height)
+                sel_nuc, pdf_pages, output_dir, stem, "pdf", width, height)
             if n_nuc:
                 print(f"Nuclide scheme page(s) in the PDF: {pdf_path}")
         except Exception as exc:
             print(f"Nuclide scheme page failed: {exc}", file=sys.stderr)
-    # V0.23: a chain was evaluated interactively -> its scheme page comes too,
-    # like in the manual mode. The variant follows the window's choice when
-    # the spec carries one, else the chain's own variant list.
     chain_specs: List[Tuple[str, str]] = []
-    seen_ch: set = set()
     cv_pref = spec.get("chain_variants") or {}
-    member_table = auto_detect_chain_member_of()
-    for key in sel_keys:
-        for ck, cv in (member_table.get(key) or []):
-            if ck in seen_ch:
-                continue
-            seen_ch.add(ck)
-            variants = chain_variants(ck)
-            pref = str(cv_pref.get(ck) or "")
-            if pref in variants:
-                cv = pref
-            elif cv not in variants:
-                cv = variants[0]
-            chain_specs.append((str(ck), str(cv)))
+    for _item in (spec.get("scheme_chains") or []):
+        try:
+            _ck = str(_item[0])
+            _cv = str(_item[1])
+        except Exception:
+            continue
+        if not _ck or any(ck == _ck for ck, _cv2 in chain_specs):
+            continue
+        variants = chain_variants(_ck)
+        pref = str(cv_pref.get(_ck) or "")
+        if pref in variants:
+            _cv = pref
+        elif variants and _cv not in variants:
+            _cv = str(variants[0])
+        chain_specs.append((_ck, _cv))
     if chain_specs:
         try:
             n_chain = append_chain_scheme_pages(

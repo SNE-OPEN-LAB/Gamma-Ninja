@@ -15,7 +15,7 @@
  Coding      : QWEN3.8 FlashNext & QWEN4 35B
  Code-Check  : SCANOSS SBOM
  License     : Open Source
- Release     : V0.23  (09.12.2026)
+ Release     : V0.24  (22.12.2026)
  This ReadMe: README.txt in the project folder - open it inside the app
               with Help > ReadMe (its own reading window, no editor).
 
@@ -149,7 +149,8 @@ The form on the left is grouped into sections 1 to 6:
      "Interactive Mode" is the preferred way to analyze a spectrum: it
      opens the net spectrum in its own window with pan and zoom; you mark
      the signals with the mouse (see below). The window's own Smooth box
-     and section 5 only shape the PDF report of this mode - the peak
+     and the "PDF-preferences" button (plot ranges, log views, extra
+     decay schemes) only shape the PDF report of this mode - the peak
      selection itself happens at the mouse.
 
      "Manual Overlay" (formerly "Run analysis") does the work: a result PDF
@@ -231,12 +232,14 @@ The form on the left is grouped into sections 1 to 6:
      (<date>_interactive.pdf): page 1 the spectrum with the table of your
      signals (centroid, delta, FWHM, ROI counts - an NA without a
      selection lists its best candidates with their score and delta),
-     then the zoom pages of section 5, the decay-scheme pages of the
-     selected nuclides, the line overview of chains and reference
-     nuclides, and the console report. The PDF opens when written if
-     "Open PDF afterwards" is ticked. The window's own "Smooth" box (top
-     bar, same list as section 4) and section 5 (ranges) shape the report -
-     section 4 does not apply here; the peak work happens at the mouse.
+     then the zoom pages of the "PDF-preferences" ranges, the decay-scheme
+     pages you selected in the "PDF-preferences" window (nothing is added
+     automatically), the line overview of chains and reference nuclides,
+     and the console report. The PDF opens when written if "Open PDF
+     afterwards" is ticked. The window's own "Smooth" box (top bar, same
+     list as section 4) and the "PDF-preferences" button (ranges, log
+     views, schemes) shape the report - sections 4 and 5 do not apply
+     here; the peak work happens at the mouse.
      Closing the window with X discards the session at once - it is taken
      as a deliberate cancel, no confirmation dialog.
 
@@ -416,7 +419,7 @@ Start notes in short: section 5 above; the window writes gui/app.log.
 7. VERSION
 ----------
 The running number sits small and grey in the bottom-right corner of the
-window, and in the title of the ReadMe window (currently V0.23). Every
+window, and in the title of the ReadMe window (currently V0.24). Every
 change of the interface gets the next number. The detailed development
 notes live in the author's diary (German), which is kept out of this
 repository; every state is also kept as a tag/commit here.
@@ -458,6 +461,13 @@ repository; every state is also kept as a tag/commit here.
                 Manual Overlay / Interactive Mode), "Dark output" and
                 "Open PDF afterwards" to the top-right row, section 6 is
                 the Compton pattern alone
+  V0.24         GUI look: the windows are dark grey in all modes (independent
+                of the macOS system appearance), light colours only in the
+                preview image and the PDF; own grey buttons with white text,
+                dark hover highlight; Interactive Mode: "PDF-preferences"
+                button (plot ranges, log views, decay schemes - added only by this selection), section
+                5 no longer feeds the interactive report; checkbox texts wrap
+                instead of being cut off
 
 DATA_SOURCES.txt names the reference works behind the numbers (BIPM - Table of
 Radionuclides, volumes 1-8, and ICRP), the license terms of that material and

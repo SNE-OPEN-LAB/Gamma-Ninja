@@ -75,7 +75,7 @@ GITHUB_URL = "https://github.com/SNE-OPEN-LAB/Gamma-Ninja"
 # next number: 0.1 -> 0.2 -> 0.3 ... (a bigger change bumps the whole number).
 # The matching note for each number is kept in the development diary
 # (App_Hinweise.txt, German), which stays out of this repository.
-APP_VERSION = "0.23"
+APP_VERSION = "0.24"
 APP_VERSION_LABEL = f"V{APP_VERSION}"
 
 # Quality of the page preview inside the window. The pages are exported clearly
@@ -178,6 +178,8 @@ THEME_MATRIX = {
 # then follow the dark window - dark grey fields with white text - instead of
 # forcing white boxes with dark grey text on it. The page preview (the "output
 # window") is deliberately NOT listed here and stays light, as before.
+# 22.12.2026: NICHT mehr benutzt - die GUI ist seit dem Nutzer-Wunsch in
+# allen Modus dunkel (siehe _palette()); die Konstante bleibt als Doku stehen.
 THEME_LIGHT_ON_DARK_WINDOW = {
     "panel": "#1e1e1e", "bg": "#1e1e1e", "field": "#2b2b2b", "border": "#4a4a4a",
     "fg": "#f2f2f2", "muted": "#c8c8c8", "select": "#2f5f8f",
@@ -248,6 +250,22 @@ def _mode_relevance_note(parent_frame, text: str, mode_colors=()) -> None:
               font=("Helvetica", 8, "italic")).pack(side="left")
     for color in mode_colors:
         _mode_dot(row, color, size=16).pack(side="left", padx=(4, 0))
+
+
+# 22.12. (Nutzer-Wunsch): Checkboxen im linken Menue sollen ihren Text nicht
+# abschneiden, sondern umbrechen. ttk.Checkbutton kann das nicht (kein
+# wraplength) -> tk.Checkbutton, moeglichst flach gestylt (ohne Rahmen).
+CHECK_WRAP_WIDTH = 360
+
+
+def _wrap_checkbutton(parent, text: str = "", **kw):
+    """Checkbox, deren Text im Spaltenbreiten-Bereich umbricht statt zu kuerzen."""
+    kw.setdefault("wraplength", CHECK_WRAP_WIDTH)
+    kw.setdefault("justify", "left")
+    kw.setdefault("anchor", "w")
+    kw.setdefault("borderwidth", 0)
+    kw.setdefault("highlightthickness", 0)
+    return tk.Checkbutton(parent, text=text, **kw)
 
 
 SMOOTH_CHOICES: List[Optional[int]] = [5, 15, 30, 45, 60, 120]
@@ -804,8 +822,8 @@ class GammaGui:
         # V0.23: the clip choice drives ALL analysis modes (engine --clip and
         # the interactive window / report)
         self.clip_neg_var = tk.BooleanVar(value=True)
-        self.clip_neg_box = ttk.Checkbutton(
-            sec1, text="Clip negative net counts to 0 (all analysis modes)",
+        self.clip_neg_box = _wrap_checkbutton(
+            sec1, "Clip negative net counts to 0 (all analysis modes)",
             variable=self.clip_neg_var, command=self._save_settings)
         self.clip_neg_box.pack(anchor="w", padx=6, pady=(0, 4))
 
@@ -835,8 +853,8 @@ class GammaGui:
                   "one (NA1, NA2, ...): assign a candidate or type one in, calibrate on "
                   "the signal. A left PRESS-AND-HOLD drag draws the selection box over "
                   "several marks (info window with Done/Delete); dragging a mark moves "
-                  "it. The window's 'Smooth' box (top bar) and section 5 shape the PDF "
-                  "report - section 4 does not apply here."),
+                  "it. The window's 'Smooth' box (top bar) and the 'PDF-preferences' "
+                  "button shape the PDF report."),
             wraplength=390, foreground="#555555", justify="left").pack(
             anchor="w", padx=12, pady=(2, 6))
 
@@ -859,16 +877,22 @@ class GammaGui:
         box_a = ttk.Frame(opts)
         box_a.pack(fill="x", padx=6, pady=(0, 0))
         # 19.12. (Nutzer-Wunsch): roter Farb-Dot vor dem Startknopf -
-        # Rot = Auto Detect.
-        _mode_dot(box_a, MODE_DOT_RED).pack(side="left", padx=(2, 5))
-        self.auto_button = ttk.Button(box_a, text="Auto Detect",
+        # Rot = Auto Detect.  22.12.: Dot+Knopf in eigene Zeile (row_a), damit
+        # die Checkbox darunter die volle Breite hat - neben dem Knopf liess
+        # pack nur 213 px uebrig und der Text wurde weiterhin abgeschnitten.
+        row_a = ttk.Frame(box_a)
+        row_a.pack(fill="x")
+        _mode_dot(row_a, MODE_DOT_RED).pack(side="left", padx=(2, 5))
+        self.auto_button = ttk.Button(row_a, text="Auto Detect",
                                       command=self._start_auto_run)
         self.auto_button.pack(side="left")
-        ttk.Checkbutton(
+        # 22.12. (Nutzer-Wunsch): "also" gestrichen + Text bricht um.
+        _wrap_checkbutton(
             box_a,
-            text="also short-lived nuclides (fresh samples, half-life under 1 year)",
+            "Short-lived nuclides (fresh samples, half-life under 1 year)",
+            wraplength=350,
             variable=self.auto_fresh_var, command=self._save_settings).pack(
-            side="left", padx=(8, 0))
+            anchor="w", padx=(30, 0), pady=(10, 2))
         # 15.12. (Nutzer-Wunsch): roter Disclaimer unter dem Auto-Detect-Button -
         # der Auto-Modus ist experimentell, Fehler sind einzuplanen.
         self.auto_disclaimer = ttk.Label(
@@ -904,15 +928,15 @@ class GammaGui:
         # U238 [chem-sptd] and U235 [chem-sptd] in one run: an old, chemically
         # separated uranium sample contains both series, and together they give the
         # axis far more anchors than either one alone.
-        self.chain_extra_box = ttk.Checkbutton(
+        self.chain_extra_box = _wrap_checkbutton(
             sec2, text="", variable=self.chain_extra_var,
             command=self._on_chain_extra_change)
         self.chain_extra_box.pack(anchor="w", padx=8, pady=(0, 2))
         self.chain_extra_note = ttk.Label(
             sec2, text="", wraplength=390, foreground="#555555", justify="left")
         self.chain_extra_note.pack(anchor="w", padx=8, pady=(0, 4))
-        self.scheme_box = ttk.Checkbutton(
-            sec2, text="Scheme page in the PDF (dominant chain, gamma nuclides marked)",
+        self.scheme_box = _wrap_checkbutton(
+            sec2, "Scheme page in the PDF (dominant chain, gamma nuclides marked)",
             variable=self.chain_scheme_var)
         self.scheme_box.pack(anchor="w", padx=8, pady=(0, 2))
         self.scheme_note = ttk.Label(
@@ -955,8 +979,8 @@ class GammaGui:
         self.nuc_listbox.configure(yscrollcommand=nuc_bar.set)
         self.nuc_listbox.pack(side="left", fill="x", expand=True)
         nuc_bar.pack(side="right", fill="y")
-        self.nuclide_scheme_box = ttk.Checkbutton(
-            sec3, text="Decay-scheme page in the PDF (levels and gamma transitions)",
+        self.nuclide_scheme_box = _wrap_checkbutton(
+            sec3, "Decay-scheme page in the PDF (levels and gamma transitions)",
             variable=self.nuclide_scheme_var)
         self.nuclide_scheme_box.pack(anchor="w", padx=8, pady=(4, 0))
         self.nuclide_scheme_note = ttk.Label(
@@ -1031,8 +1055,11 @@ class GammaGui:
         # --- 5 Plot ranges ---------------------------------------------
         sec5 = ttk.LabelFrame(parent, text="5 · Plot ranges (zoom, keV) and log views")
         sec5.pack(fill="x", **pad)
-        _mode_relevance_note(sec5, "All three modes (Interactive Mode: the report pages)",
-                             (MODE_DOT_GREEN, MODE_DOT_ORANGE, MODE_DOT_RED))
+        # 22.12. (Nutzer-Wunsch): der interaktive Modus nutzt Sektion 5 nicht
+        # mehr (eigenes PDF-preferences-Fenster) - gruener Punkt und
+        # "All three modes"-Hinweis entfallen.
+        _mode_relevance_note(sec5, "Manual Overlay + Auto Detect only",
+                             (MODE_DOT_ORANGE, MODE_DOT_RED))
         range_lists = ttk.Frame(sec5)
         range_lists.pack(fill="x", padx=6, pady=(4, 2))
         self.range_listbox = tk.Listbox(range_lists, height=4, font=("Menlo", 10),
@@ -1067,8 +1094,8 @@ class GammaGui:
         # range in the list above.
         log_row = ttk.Frame(sec5)
         log_row.pack(fill="x", padx=6, pady=(2, 0))
-        self.log_plot_box = ttk.Checkbutton(
-            log_row, text="Log-scale views (extra pages, full range and every range above)",
+        self.log_plot_box = _wrap_checkbutton(
+            log_row, "Log-scale views (extra pages, full range and every range above)",
             variable=self.log_plot_var)
         self.log_plot_box.pack(side="left")
         self.log_plot_note = ttk.Label(
@@ -1114,7 +1141,7 @@ class GammaGui:
             text="Output: OUTPUT/<date>_<mode>[_<nuclides>_<chain>].pdf, net.csv, roi.csv "
                  "(mode = manual or auto; Auto Detect: plus auto_detect.csv and its table "
                  "pages; Interactive Mode: the date_interactive PDF of your marked signals)",
-            foreground="#666666")
+            wraplength=390, justify="left", foreground="#666666")
         self.output_note.pack(anchor="w", padx=8, pady=(0, 8))
 
     def _build_right(self, parent: ttk.Frame) -> None:
@@ -1687,12 +1714,13 @@ class GammaGui:
         if not other:
             if self.chain_extra_var.get():
                 self.chain_extra_var.set(False)
-            self.chain_extra_box.state(["disabled"])
+            # 22.12.: tk.Checkbutton (wraplength) - State via configure, nicht ttk-state().
+            self.chain_extra_box.configure(state="disabled")
             self.chain_extra_box.configure(
                 text="second chain: needs U238 or U235 [chem-sptd] in 2")
             self.chain_extra_note.configure(text="")
             return
-        self.chain_extra_box.state(["!disabled"])
+        self.chain_extra_box.configure(state="normal")
         names_en = getattr(self.engine, "CHAIN_DISPLAY_NAMES_EN", {}) or {}
         display = names_en.get(other) or self.engine.CHAIN_DISPLAY_NAMES.get(other, other)
         self.chain_extra_box.configure(
@@ -3022,15 +3050,20 @@ class GammaGui:
         self._save_settings()
 
     def _palette(self) -> Dict[str, str]:
-        """Colours for the current look: matrix (green on black), dark output,
-        or light output on a light or dark window."""
+        """Colours for the current look.
+        22.12. (Nutzer-Wunsch): Die GUI-Fenster sind jetzt in ALLEN Modus
+        dunkel (dunkelgrauer Hintergrund wie im Dark-Mode, unabhaengig von
+        der macOS-System-Darstellung); der helle Modus gilt allein noch fuer
+        das Vorschau-Bild und die PDF-Ausgabe. Matrix-Modus unveraendert."""
         if self.matrix_var.get():
             return dict(THEME_MATRIX)
         if self.dark_var.get():
             return dict(THEME_DARK)
-        pal = dict(THEME_LIGHT)
-        if self.native_dark:
-            pal.update(THEME_LIGHT_ON_DARK_WINDOW)   # preview keys stay light on purpose
+        # Heller Modus: GUI-Chrome = Dark-Mode-Farben, Vorschau-Schluessel
+        # bleiben hell (Preview-Bild/PDF wie bisher definiert).
+        pal = dict(THEME_DARK)
+        pal["preview"] = THEME_LIGHT["preview"]
+        pal["preview_frame"] = THEME_LIGHT["preview_frame"]
         return pal
 
     def _button_colors(self) -> Dict[str, str]:
@@ -3042,52 +3075,66 @@ class GammaGui:
         """
         name = DARK_BUTTON_STYLE
         if name == "auto":
-            name = "native" if self.native_dark else "light"
+            # 22.12. (Nutzer-Wunsch): Die GUI ist jetzt in allen Modus dunkel
+            # - die Buttons sind immer unsere eigenen grauen Buttons mit
+            # weisser Schrift, nicht die macOS-abhaengige helle Variante.
+            name = "native"
         return DARK_BUTTON_COLORS.get(name) or DARK_BUTTON_COLORS["native"]
 
     def _apply_theme(self) -> None:
-        """Mirrors the whole window: light (default), dark output mode, or
-        matrix mode (the dark restyle with the green-on-black palette)."""
+        """Mirrors the whole window.
+        22.12. (Nutzer-Wunsch): Die GUI wird in ALLEN Modus mit clam und der
+        Palette aus _palette() gezeichnet - dunkelgrau im hellen/dunklen
+        Modus, Gruen-auf-Schwarz im Matrix-Modus. Das native aqua-Theme
+        (es folgt der macOS-System-Darstellung) wird nicht mehr benutzt."""
         dark = bool(self.dark_var.get()) or bool(self.matrix_var.get())
         pal = self._palette()
         style = self.style
         try:
-            style.theme_use("clam" if dark else self.base_theme)
+            style.theme_use("clam")
         except tk.TclError:
             pass
-        if dark:
-            style.configure(".", background=pal["panel"], foreground=pal["fg"],
+        # Ein Konfigurationspfad fuer alle Modi: die Palette liefert
+        # _palette() (hell/dunkel: GUI dunkelgrau, Matrix: gruen auf schwarz).
+        style.configure(".", background=pal["panel"], foreground=pal["fg"],
+                        fieldbackground=pal["field"], bordercolor=pal["border"],
+                        lightcolor=pal["border"], darkcolor=pal["border"],
+                        troughcolor=pal["trough"], relief="flat")
+        for name in ("TLabel", "TFrame", "TCheckbutton", "TRadiobutton",
+                     "TEntry", "TCombobox", "TScrollbar", "TSpinbox", "TLabelframe"):
+            style.configure(name, background=pal["panel"], foreground=pal["fg"],
                             fieldbackground=pal["field"], bordercolor=pal["border"],
                             lightcolor=pal["border"], darkcolor=pal["border"],
-                            troughcolor=pal["trough"], relief="flat")
-            for name in ("TLabel", "TFrame", "TCheckbutton", "TRadiobutton",
-                         "TEntry", "TCombobox", "TScrollbar", "TSpinbox", "TLabelframe"):
-                style.configure(name, background=pal["panel"], foreground=pal["fg"],
-                                fieldbackground=pal["field"], bordercolor=pal["border"],
-                                lightcolor=pal["border"], darkcolor=pal["border"],
-                                troughcolor=pal["trough"])
-            style.configure("TLabelframe.Label", background=pal["panel"],
-                            foreground=pal["accent"])
-            style.map("TCombobox",
-                      fieldbackground=[("readonly", pal["field"])],
-                      foreground=[("readonly", pal["fg"])],
-                      selectbackground=[("readonly", pal["field"])],
-                      selectforeground=[("readonly", pal["fg"])])
-            # Buttons: they keep the look they have in light mode (see
-            # DARK_BUTTON_STYLE above) - 1 px outline instead of the clam bevel,
-            # the inner padding of the native buttons and a readable face colour.
-            btn = self._button_colors()
-            style.configure("TButton", background=btn["face"], foreground=btn["text"],
-                            bordercolor=btn["edge"], lightcolor=btn["face"],
-                            darkcolor=btn["face"], focuscolor=btn["face"],
-                            relief="flat", borderwidth=1, padding=DARK_BUTTON_PADDING)
-            style.map("TButton",
-                      background=[("active", btn["hover"]), ("pressed", btn["pressed"]),
-                                  ("disabled", btn["off_face"])],
-                      foreground=[("disabled", btn["off_text"])])
-        else:
-            # theme_use(base_theme) above already restores the original look.
-            pass
+                            troughcolor=pal["trough"])
+        style.configure("TLabelframe.Label", background=pal["panel"],
+                        foreground=pal["accent"])
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", pal["field"])],
+                  foreground=[("readonly", pal["fg"])],
+                  selectbackground=[("readonly", pal["field"])],
+                  selectforeground=[("readonly", pal["fg"])])
+        # 22.12. (Nutzer): KEINE helle Hover-Hervorhebung - der clam-Standard
+        # hebt Check-/Radiobuttons beim Hovern mit heller Flaeche hervor, und
+        # darauf ist weisse Schrift unlesbar. Hover/Pressed nur leicht
+        # aufhellen (dunkel), Focus-Ring aus.
+        hover_dark = "#2a2a2a"
+        for _cb in ("TCheckbutton", "TRadiobutton"):
+            style.map(_cb,
+                      background=[("active", hover_dark), ("pressed", hover_dark)],
+                      foreground=[("active", pal["fg"]), ("pressed", pal["fg"])],
+                      focuscolor=[("focus", pal["panel"])])
+        # Buttons: unsere eigenen grauen Buttons mit weisser Schrift
+        # (Nutzer-Wunsch 22.12.) - 1 px Umrandung statt des clam-Bevels und
+        # die innere Polsterung der nativen Buttons.
+        btn = self._button_colors()
+        style.configure("TButton", background=btn["face"], foreground=btn["text"],
+                        bordercolor=btn["edge"], lightcolor=btn["face"],
+                        darkcolor=btn["face"], focuscolor=btn["face"],
+                        relief="flat", borderwidth=1, padding=DARK_BUTTON_PADDING)
+        style.map("TButton",
+                  background=[("active", btn["hover"]), ("pressed", btn["pressed"]),
+                              ("disabled", btn["off_face"])],
+                  foreground=[("disabled", btn["off_text"])])
         self.root.configure(bg=pal["panel"])
         # 15.12.: der rote Auto-Detect-Disclaimer folgt dem Theme (dunkel ist
         # Default-Look; beim ersten Build existiert das Label noch nicht).
@@ -3153,8 +3200,9 @@ class GammaGui:
                 except tk.TclError:
                     pass
             try:
-                label.configure(foreground=(pal["muted"] if (dark or self.native_dark)
-                                            else self._label_fg.get(id(label), pal["muted"])))
+                # 22.12.: Die GUI ist in allen Modus dunkel - die Labels
+                # bekommen immer die muted-Farbe der aktuellen Palette.
+                label.configure(foreground=pal["muted"])
             except tk.TclError:
                 pass
         if not dark:
@@ -3233,6 +3281,15 @@ class InteractiveModeWindow:
         self._box_origin: Optional[Tuple[float, float]] = None
         self._selected_marks: List[Dict[str, object]] = []
         # Nutzer-Regel 12.12.2026: Info-Fenster der Mehrfachauswahl.
+        # 22.12. (Nutzer-Wunsch): eigene PDF-Einstellungen dieses Fensters
+        # (PDF-preferences-Button) - unabhaengig von Sektion 5: Ranges,
+        # Log-Ansichten und zusaetzliche Zerfallsschemata.
+        self.pdf_ranges: List[Tuple[float, float]] = list(DEFAULT_RANGES)
+        self.pdf_log_view = tk.BooleanVar(value=False)
+        self.pdf_scheme_nucs: List[str] = []               # Nuklid-Keys mit Schema-Seite
+        self.pdf_scheme_chains: List[Tuple[str, str]] = []  # (Ketten-Key, Variante)
+        self._pdf_prefs_win: Optional[tk.Frame] = None
+        self._pdf_scheme_rows: List[Tuple[str, str, str]] = []  # (Label, Typ, Key)
         self.multi_win: Optional[tk.Frame] = None
         self._multi_marks: List[Dict[str, object]] = []
         self._pan = None
@@ -3240,6 +3297,13 @@ class InteractiveModeWindow:
         self._mark_items: Dict[int, Dict[str, object]] = {}
 
         self.top = tk.Toplevel(gui.root)
+        # 22.12. (Nutzer-Wunsch): Die GUI ist in allen Modus dunkel - eigene
+        # Fenster-Hintergrundfarbe, damit das Fenster nicht der hellen/
+        # dunklen macOS-System-Darstellung folgt.
+        try:
+            self.top.configure(bg=gui._palette()["panel"])
+        except (tk.TclError, KeyError):
+            pass
         self.top.title(f"Gamma-Ninja - Interactive Mode (V{APP_VERSION})")
         self.top.geometry("1180x660")
         self.top.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -3267,6 +3331,11 @@ class InteractiveModeWindow:
         self._smooth_combo.pack(side="left", padx=(2, 0))
         self._smooth_combo.bind("<<ComboboxSelected>>",
                                 lambda e: self._apply_smooth())
+        # 22.12. (Nutzer-Wunsch): PDF-Einstellungen dieses Fensters (Ranges,
+        # Log-Ansichten, zusaetzliche Schemata) - ersetzt die Abhaengigkeit
+        # von Sektion 5.
+        ttk.Button(bar, text="PDF-preferences",
+                   command=self._open_pdf_prefs).pack(side="left", padx=(8, 0))
         ttk.Button(bar, text="To PDF report",
                    command=self._to_pdf).pack(side="left", padx=(8, 0))
         ttk.Label(
@@ -3334,6 +3403,19 @@ class InteractiveModeWindow:
                 "line": "#0369a1", "dim": "#9ca3af", "na": "#b45309",
                 "cal": "#15803d", "chain": "#0284c7", "box": "#f4f4f4",
                 "faint": "#d9e7f4", "micro": "#eaf3fb"}
+
+    def _panel_pal(self) -> Dict[str, str]:
+        """Palette fuer die Panel-Chrome (Auswahlfenster, Mehrfach-Info).
+        22.12. (Nutzer-Wunsch): Heller Modus = GUI dunkel (wie Dark-Mode) -
+        Canvas/Plot bleiben hell (Vorschau-Bild). Matrix-Modus unveraendert."""
+        pal = self._colors()
+        if not bool(self.gui.matrix_var.get()) and not bool(self.gui.dark_var.get()):
+            gp = self.gui._palette()
+            pal = dict(pal)
+            pal["box"] = gp["panel"]
+            pal["fg"] = gp["fg"]
+            pal["grid"] = gp["border"]
+        return pal
 
     # --- axis / view ------------------------------------------------------
 
@@ -4400,7 +4482,7 @@ class InteractiveModeWindow:
             except tk.TclError:
                 pass
             self.multi_win = None
-        pal = self._colors()
+        pal = self._panel_pal()
         win = tk.Frame(self.top, bg=pal["box"], highlightthickness=1,
                        highlightbackground=pal["grid"])
         self.multi_win = win
@@ -4517,7 +4599,13 @@ class InteractiveModeWindow:
             self.multi_win = None
             self._multi_marks = []
             self._selected_marks = []
-        pal = self._colors()
+        # 22.12. (Nutzer-Wunsch): Panel-Chrome folgt der GUI-Palette - im
+        # hellen Modus dunkelgrau wie der Dark-Mode, Canvas/Plot bleibt
+        # hell (siehe _panel_pal). Die Controls bleiben ttk: clam zeichnet
+        # sie in den GUI-Farben (graue Buttons, weisse Schrift) - kein
+        # nativer Look, unabhaengig von den OS-Einstellungen.
+        pal = self._panel_pal()
+
         # V0.23.3: an embedded panel placed OVER the plot (place()), not an
         # OS window - on some Windows setups a Toplevel here inherited the
         # full-screen state of the plot; a panel inside the window can never
@@ -4841,25 +4929,254 @@ class InteractiveModeWindow:
 
     # --- end of session ------------------------------------------------------
 
-    def _to_pdf(self) -> None:
-        # the report takes the WINDOW's smoothing (top bar), not section 4 -
-        # section 4 only serves the other modes
+    # --- PDF-Einstellungen (22.12. Nutzer-Wunsch) ----------------------------
+
+    def _pdf_scheme_choices(self) -> List[Tuple[str, str, str]]:
+        """(Label, Typ, Key) fuer das Schemata-Dropdown: Ketten (mit der
+        Varianten-Wahl aus Sektion 2, falls vorhanden) + Einzelnuklide mit
+        Zerfallsschema-Seite. Ketten zuerst."""
+        items: List[Tuple[str, str, str]] = []
+        try:
+            choices = getattr(self.gui, "_chain_choices", None)
+            if callable(choices):
+                for key, display, _variants in choices():
+                    items.append((f"Chain: {display}", "chain", str(key)))
+        except Exception:
+            pass
+        mod = getattr(self.engine, "NUCLIDE_SCHEMES_MODULE", None)
+        if mod is not None:
+            try:
+                for key in sorted(getattr(mod, "NUCLIDE_SCHEMES", {}) or {}):
+                    try:
+                        label = self.engine.nuclide_label(str(key))
+                    except Exception:
+                        label = str(key)
+                    items.append((f"Nuclide: {label}", "nuclide", str(key)))
+            except Exception:
+                pass
+        return items
+
+    def _chain_variant_for(self, key: str) -> str:
+        """Variante einer Kette: die Wahl aus Sektion 2, wenn gueltig,
+        sonst die erste Variante der Kette."""
+        variants = [str(v) for v in (self.engine.chain_variants(key) or ["default"])]
+        pref = str((getattr(self.gui, "chain_variant_choice", {}) or {}).get(key) or "")
+        return pref if pref in variants else variants[0]
+
+    def _open_pdf_prefs(self) -> None:
+        """Panel ueber dem Plot (wie das Auswahlfenster) mit den PDF-
+        Einstellungen dieses Fensters: Plot-Ranges, zusaetzliche Log-
+        Ansichten, zusaetzliche Zerfallsschemata. Sektion 5 speist dieses
+        Fenster nicht mehr (Nutzer-Wunsch 22.12.)."""
+        if self._pdf_prefs_win is not None:
+            try:
+                self._pdf_prefs_win.destroy()
+            except tk.TclError:
+                pass
+            self._pdf_prefs_win = None
+        pal = self._panel_pal()
+        win = tk.Frame(self.top, bg=pal["box"], highlightthickness=1,
+                       highlightbackground=pal["grid"])
+        self._pdf_prefs_win = win
+        self._bind_panel_drag(win)
+
+        head = tk.Label(win, text="PDF-preferences (report of this window)",
+                        bg=pal["box"], fg=pal["fg"],
+                        font=("Helvetica", 10, "bold"))
+        head.pack(anchor="w", padx=8, pady=(6, 2))
+
+        # --- Plot-Ranges (Zoom-Seiten im PDF) ---
+        tk.Label(win, text="Plot ranges (zoom pages in the PDF):",
+                 bg=pal["box"], fg=pal["fg"], font=("Helvetica", 9)).pack(
+            anchor="w", padx=8, pady=(4, 0))
+        rlb = tk.Listbox(win, height=4, exportselection=False,
+                         bg=pal["box"], fg=pal["fg"], font=("Menlo", 10),
+                         selectbackground=pal["grid"])
+        rlb.pack(fill="x", padx=8, pady=2)
+
+        def _refresh_ranges() -> None:
+            rlb.delete(0, "end")
+            for lo, hi in self.pdf_ranges:
+                rlb.insert("end", f"{lo:g} - {hi:g} keV")
+
+        _refresh_ranges()
+        nrow = ttk.Frame(win)
+        nrow.pack(fill="x", padx=8, pady=2)
+        tk.Label(nrow, text="new:", bg=pal["box"], fg=pal["fg"],
+                 font=("Helvetica", 9)).pack(side="left")
+        rent = ttk.Entry(nrow, width=10)
+        rent.pack(side="left", padx=(4, 4))
+        rent.insert(0, "30-700")
+
+        def _add_range(_e=None) -> None:
+            txt = rent.get().strip().replace(" ", "")
+            try:
+                lo_s, hi_s = txt.split("-", 1)
+                lo, hi = float(lo_s), float(hi_s)
+            except ValueError:
+                return
+            if hi > lo:
+                self.pdf_ranges.append((lo, hi))
+                _refresh_ranges()
+
+        rent.bind("<Return>", _add_range)
+        ttk.Button(nrow, text="Add", width=6, command=_add_range).pack(side="left")
+
+        def _del_range() -> None:
+            sel = rlb.curselection()
+            if not sel:
+                return
+            idx = int(sel[0])
+            if 0 <= idx < len(self.pdf_ranges):
+                self.pdf_ranges.pop(idx)
+                _refresh_ranges()
+
+        ttk.Button(nrow, text="Remove", width=7,
+                   command=_del_range).pack(side="left", padx=(4, 0))
+
+        def _default_ranges() -> None:
+            self.pdf_ranges[:] = list(DEFAULT_RANGES)
+            _refresh_ranges()
+
+        ttk.Button(win, text="Default ranges",
+                   command=_default_ranges).pack(anchor="w", padx=8, pady=(0, 2))
+
+        # --- zusaetzliche Log-Ansichten (wie einst Sektion 5) ---
+        ttk.Checkbutton(
+            win,
+            text="Log-scale views (extra pages, full range and every range above)",
+            variable=self.pdf_log_view).pack(anchor="w", padx=8, pady=(4, 0))
+
+        # --- Zerfallsschemata (einzige Quelle; keine automatische Auswahl) ---
+        tk.Label(win,
+                 text="Decay schemes in the PDF (only what you select here - "
+                      "nothing is added automatically):",
+                 bg=pal["box"], fg=pal["fg"], font=("Helvetica", 9),
+                 wraplength=300, justify="left").pack(anchor="w", padx=8, pady=(6, 0))
+        srow = ttk.Frame(win)
+        srow.pack(fill="x", padx=8, pady=2)
+        choices = self._pdf_scheme_choices()
+        combo = ttk.Combobox(srow, values=[lab for lab, _t, _k in choices],
+                             state="readonly", width=28)
+        combo.pack(side="left", fill="x", expand=True)
+        if choices:
+            combo.current(0)
+
+        slb = tk.Listbox(win, height=4, exportselection=False,
+                         bg=pal["box"], fg=pal["fg"], font=("Menlo", 10),
+                         selectbackground=pal["grid"])
+        slb.pack(fill="x", padx=8, pady=2)
+
+        _chain_disp_map: Dict[str, str] = {}
+        try:
+            for key, display, _vars in self.gui._chain_choices():
+                _chain_disp_map[str(key)] = str(display)
+        except Exception:
+            pass
+
+        def _scheme_label(typ: str, key: str) -> str:
+            if typ == "chain":
+                disp = _chain_disp_map.get(str(key), str(key))
+                return f"Chain: {disp} ({self._chain_variant_for(str(key))})"
+            try:
+                return f"Nuclide: {self.engine.nuclide_label(key)}"
+            except Exception:
+                return f"Nuclide: {key}"
+
+        def _refresh_schemes() -> None:
+            slb.delete(0, "end")
+            self._pdf_scheme_rows = []
+            for ck, _cv in self.pdf_scheme_chains:
+                lab = _scheme_label("chain", ck)
+                slb.insert("end", lab)
+                self._pdf_scheme_rows.append((lab, "chain", str(ck)))
+            for nk in self.pdf_scheme_nucs:
+                lab = _scheme_label("nuclide", nk)
+                slb.insert("end", lab)
+                self._pdf_scheme_rows.append((lab, "nuclide", str(nk)))
+
+        _refresh_schemes()
+
+        def _add_scheme() -> None:
+            lab = combo.get()
+            match = None
+            for _l, typ, key in choices:
+                if _l == lab:
+                    match = (typ, key)
+                    break
+            if match is None:
+                return
+            typ, key = match
+            if typ == "chain":
+                if any(str(ck) == key for ck, _cv in self.pdf_scheme_chains):
+                    return
+                self.pdf_scheme_chains.append((key, self._chain_variant_for(key)))
+            else:
+                if key in self.pdf_scheme_nucs:
+                    return
+                self.pdf_scheme_nucs.append(key)
+            _refresh_schemes()
+
+        def _del_scheme() -> None:
+            sel = slb.curselection()
+            if not sel:
+                return
+            idx = int(sel[0])
+            if not (0 <= idx < len(self._pdf_scheme_rows)):
+                return
+            _lab, typ, key = self._pdf_scheme_rows[idx]
+            if typ == "chain":
+                self.pdf_scheme_chains = [
+                    (ck, cv) for ck, cv in self.pdf_scheme_chains
+                    if str(ck) != key]
+            else:
+                self.pdf_scheme_nucs = [k for k in self.pdf_scheme_nucs if k != key]
+            _refresh_schemes()
+
+        xrow = ttk.Frame(win)
+        xrow.pack(fill="x", padx=8, pady=(0, 2))
+        ttk.Button(xrow, text="Add", width=6,
+                   command=_add_scheme).pack(side="left")
+        ttk.Button(xrow, text="Remove", width=7,
+                   command=_del_scheme).pack(side="left", padx=(4, 0))
+
+        ttk.Button(win, text="Done",
+                   command=self._close_pdf_prefs).pack(anchor="e", padx=8, pady=(4, 6))
+
+        win.place(x=12, y=42)   # unter der Top-Leiste, linksbuendig
+        win.lift()
+        win.update_idletasks()
+
+    def _close_pdf_prefs(self) -> None:
+        if self._pdf_prefs_win is not None:
+            try:
+                self._pdf_prefs_win.destroy()
+            except tk.TclError:
+                pass
+            self._pdf_prefs_win = None
+
+    def _pdf_spec(self) -> Dict[str, object]:
+        """Report-Spec dieses Fensters (22.12. refaktoriert: ohne Engine-
+        Start testbar). Ranges/Log-Ansichten/zusaetzliche Schemata kommen
+        aus dem PDF-preferences-Panel - NICHT aus Sektion 5 (Nutzer-Wunsch)."""
         smooth = str(self.smooth_var_ib.get())
         smooth_w = 0
         try:
             smooth_w = 0 if smooth.strip().lower() in ("", "none") else int(float(smooth))
         except ValueError:
             smooth_w = 0
-        spec = {
+        return {
             "sample": self.sample,
             "background": self.background,
             "scale": 1.0,
             "smooth": smooth_w,
             "clip": bool(self.gui.clip_neg_var.get()),
-            # V0.23: the section-5 log checkbox also shapes the interactive
-            # report (log twin pages), like the --log-plot of the other modes
-            "log_plot": bool(self.gui.log_plot_var.get()),
-            "ranges": [[float(r[0]), float(r[1])] for r in (self.gui.ranges or [])],
+            # 22.12. (Nutzer-Wunsch): eigene PDF-Einstellungen dieses Fensters
+            "log_plot": bool(self.pdf_log_view.get()),
+            "ranges": [[float(r[0]), float(r[1])] for r in self.pdf_ranges],
+            "scheme_nuclides": list(self.pdf_scheme_nucs),
+            "scheme_chains": [[str(ck), str(cv)]
+                              for ck, cv in self.pdf_scheme_chains],
             # V0.23: the variant the window uses per chain, so the report's
             # chain scheme page matches the chain the user evaluated
             "chain_variants": dict(getattr(self.gui, "chain_variant_choice", {})
@@ -4870,6 +5187,11 @@ class InteractiveModeWindow:
                        "roi_mode": bool(m.get("roi_mode"))}
                       for m in self.marks],
         }
+
+    def _to_pdf(self) -> None:
+        # the report takes the WINDOW's smoothing (top bar), not section 4 -
+        # section 4 only serves the other modes
+        spec = self._pdf_spec()
         os.makedirs(OUTPUT_DIR, exist_ok=True)
         path = os.path.join(OUTPUT_DIR, "interactive_spec.json")
         with open(path, "w", encoding="utf-8") as fh:

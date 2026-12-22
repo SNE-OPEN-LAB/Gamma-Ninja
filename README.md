@@ -10,7 +10,7 @@ get several PDF pages as the result.
 > semiconductor spectra will produce unreliable peak counts and nuclide
 > assignments.
 
-**Version V0.23** (09.12.2026) · Author: SNE-OPEN LAB · Interface and engine
+**Version V0.24** (22.12.2026) · Author: SNE-OPEN LAB · Interface and engine
 work: QWEN3.8 FlashNext & QWEN4 35B · Code checked for third-party content (SBOM) by SCANOSS.
 
 AI ASSISTED ENGINEERING:
@@ -166,9 +166,9 @@ nuclides with a role each (ROI/FWHM, calibrate - both tick boxes independent,
 calibrate alone = axis anchor without ROI/FWHM - or neither = overlay) -
 Manual Overlay only (Auto Detect checks every nuclide itself) · 4 smoothing -
 Manual Overlay and Auto Detect (Interactive Mode has its own Smooth box) ·
-5 plot ranges and log views - all three modes (Interactive Mode: the report
-pages) · 6 Compton pattern analysis - Manual Overlay only (it needs the
-selected nuclides / chain).
+5 plot ranges and log views - Manual Overlay and Auto Detect only
+(Interactive Mode has its own "PDF-preferences" button) · 6 Compton pattern
+analysis - Manual Overlay only (it needs the selected nuclides / chain).
 
 <img src="assets/Five.png" alt="Gamma Ninja GUI" width="50%">
 
@@ -242,12 +242,14 @@ and the app writes a report of what you found.
    (`<date>_interactive.pdf`): page 1 the spectrum with the table of your
    signals (centroid, delta, FWHM, ROI counts; an NA without a selection
    lists its best candidates with score and delta), then the zoom pages of
-   section 5, the decay-scheme pages of the selected nuclides, the line
+   the "PDF-preferences" ranges, the decay-scheme pages you selected in
+   the "PDF-preferences" window (nothing is added automatically), the line
    overview of chains and reference nuclides, and the console report.
 
-The window's own "Smooth" box (top bar, same list as section 4) and section
-5 (plot ranges) shape the report - section 4 does not apply here; the peak
-work happens at the mouse. Closing the window with X discards the session at
+The window's own "Smooth" box (top bar, same list as section 4) and the
+"PDF-preferences" button (plot ranges, log views, decay schemes)
+shape the report - sections 4 and 5 do not apply here; the peak work
+happens at the mouse. Closing the window with X discards the session at
 once - it is taken as a deliberate cancel, no confirmation dialog.
 
 ## Manual Overlay
@@ -397,6 +399,7 @@ text and the PDF report pages. German only remains in user input synonyms
 | V0.21 | Compton pattern names its peak; manual mode can fit the axis over all chosen lines |
 | V0.22 | Auto Detect: one fingerprint window per decay chain, axis notes carry their own signal lines, a series that only borrows another series' fingerprint is named and held below the line - single nuclides untouched |
 | V0.23 | Interactive Mode: the net spectrum in its own window - pan and zoom, hover shows likely nuclides with a score, left click marks a signal and you identify and calibrate it yourself (candidate list, override, anchors marked green, chain auto-assign); the report PDF carries your signal table. UI: start buttons moved into the "Analysis Options" box below section 1, "Dark output" and "Open PDF afterwards" to the top-right row |
+| V0.24 | GUI look: the windows are dark grey in all modes - independent of the macOS system appearance - light colours only in the preview image and the PDF; own grey buttons with white text and a dark hover highlight; Interactive Mode: "PDF-preferences" button (plot ranges, log views, decay schemes from a drop-down - the schemes are added only by this selection), section 5 no longer feeds the interactive report; checkbox texts wrap instead of being cut off |
 
 The running version number sits small and grey in the bottom-right corner of the
 window and in the title of the ReadMe window.
