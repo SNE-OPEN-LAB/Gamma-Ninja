@@ -258,16 +258,6 @@ def _mode_relevance_note(parent_frame, text: str, mode_colors=()) -> None:
 CHECK_WRAP_WIDTH = 360
 
 
-def _wrap_checkbutton(parent, text: str = "", **kw):
-    """Checkbox, deren Text im Spaltenbreiten-Bereich umbricht statt zu kuerzen."""
-    kw.setdefault("wraplength", CHECK_WRAP_WIDTH)
-    kw.setdefault("justify", "left")
-    kw.setdefault("anchor", "w")
-    kw.setdefault("borderwidth", 0)
-    kw.setdefault("highlightthickness", 0)
-    return tk.Checkbutton(parent, text=text, **kw)
-
-
 SMOOTH_CHOICES: List[Optional[int]] = [5, 15, 30, 45, 60, 120]
 DEFAULT_SMOOTH: Optional[int] = 30
 
@@ -822,7 +812,7 @@ class GammaGui:
         # V0.23: the clip choice drives ALL analysis modes (engine --clip and
         # the interactive window / report)
         self.clip_neg_var = tk.BooleanVar(value=True)
-        self.clip_neg_box = _wrap_checkbutton(
+        self.clip_neg_box = self._wrap_checkbutton(
             sec1, "Clip negative net counts to 0 (all analysis modes)",
             variable=self.clip_neg_var, command=self._save_settings)
         self.clip_neg_box.pack(anchor="w", padx=6, pady=(0, 4))
@@ -887,7 +877,7 @@ class GammaGui:
                                       command=self._start_auto_run)
         self.auto_button.pack(side="left")
         # 22.12. (Nutzer-Wunsch): "also" gestrichen + Text bricht um.
-        _wrap_checkbutton(
+        self._wrap_checkbutton(
             box_a,
             "Short-lived nuclides (fresh samples, half-life under 1 year)",
             wraplength=350,
@@ -928,14 +918,14 @@ class GammaGui:
         # U238 [chem-sptd] and U235 [chem-sptd] in one run: an old, chemically
         # separated uranium sample contains both series, and together they give the
         # axis far more anchors than either one alone.
-        self.chain_extra_box = _wrap_checkbutton(
+        self.chain_extra_box = self._wrap_checkbutton(
             sec2, text="", variable=self.chain_extra_var,
             command=self._on_chain_extra_change)
         self.chain_extra_box.pack(anchor="w", padx=8, pady=(0, 2))
         self.chain_extra_note = ttk.Label(
             sec2, text="", wraplength=390, foreground="#555555", justify="left")
         self.chain_extra_note.pack(anchor="w", padx=8, pady=(0, 4))
-        self.scheme_box = _wrap_checkbutton(
+        self.scheme_box = self._wrap_checkbutton(
             sec2, "Scheme page in the PDF (dominant chain, gamma nuclides marked)",
             variable=self.chain_scheme_var)
         self.scheme_box.pack(anchor="w", padx=8, pady=(0, 2))
@@ -979,7 +969,7 @@ class GammaGui:
         self.nuc_listbox.configure(yscrollcommand=nuc_bar.set)
         self.nuc_listbox.pack(side="left", fill="x", expand=True)
         nuc_bar.pack(side="right", fill="y")
-        self.nuclide_scheme_box = _wrap_checkbutton(
+        self.nuclide_scheme_box = self._wrap_checkbutton(
             sec3, "Decay-scheme page in the PDF (levels and gamma transitions)",
             variable=self.nuclide_scheme_var)
         self.nuclide_scheme_box.pack(anchor="w", padx=8, pady=(4, 0))
@@ -1094,7 +1084,7 @@ class GammaGui:
         # range in the list above.
         log_row = ttk.Frame(sec5)
         log_row.pack(fill="x", padx=6, pady=(2, 0))
-        self.log_plot_box = _wrap_checkbutton(
+        self.log_plot_box = self._wrap_checkbutton(
             log_row, "Log-scale views (extra pages, full range and every range above)",
             variable=self.log_plot_var)
         self.log_plot_box.pack(side="left")
@@ -3080,6 +3070,28 @@ class GammaGui:
             # weisser Schrift, nicht die macOS-abhaengige helle Variante.
             name = "native"
         return DARK_BUTTON_COLORS.get(name) or DARK_BUTTON_COLORS["native"]
+
+    def _wrap_checkbutton(self, parent, text: str = "", **kw):
+        """Checkbox, deren Text im Spaltenbreiten-Bereich umbricht statt zu
+        kuerzen.
+        22.12. (Nutzer, Windows-Meldung): tk.Checkbutton (wraplength kann
+        ttk nicht) zeichnet unter Windows in den System-Farben - heller
+        grauer Kasten plus Rahmen um Checkbox und Text, auf der dunklen GUI
+        schlimm. Jetzt: eigene Farben aus der aktuellen Palette + flacher
+        Look (kein 3D-Rand, kein Highlight-Rahmen)."""
+        pal = self._palette()
+        kw.setdefault("wraplength", CHECK_WRAP_WIDTH)
+        kw.setdefault("justify", "left")
+        kw.setdefault("anchor", "w")
+        kw.setdefault("borderwidth", 0)
+        kw.setdefault("highlightthickness", 0)
+        kw.setdefault("relief", "flat")
+        kw.setdefault("bg", pal["panel"])
+        kw.setdefault("fg", pal["fg"])
+        kw.setdefault("activebackground", "#2a2a2a")
+        kw.setdefault("activeforeground", pal["fg"])
+        kw.setdefault("disabledforeground", pal["muted"])
+        return tk.Checkbutton(parent, text=text, **kw)
 
     def _apply_theme(self) -> None:
         """Mirrors the whole window.
