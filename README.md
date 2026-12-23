@@ -355,9 +355,11 @@ out (a stored sample no longer holds them); `--auto-all-half-lives` or
 ## Activity calculator (V0.25+)
 
 A separate window that turns ROI counts into an activity
-concentration (Bq/kg) - no spectrum analysis needed. Open it with the
+concentration (Bq/kg). Open it with the
 **Calculator** button in the top-right row of the window, or via File →
 "Activity calculator (Bq/kg)".
+
+<img src="assets/Eight.png" alt="Gamma Ninja GUI" width="60%">
 
 - **Reference (saved automatically):** activity concentration (Bq/kg),
   mass (kg), ROI counts and measuring time of one reference measurement.
