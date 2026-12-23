@@ -390,13 +390,6 @@ values the analysis reports for a peak. The math follows
 `A(REF) = C(LAB) · m(REF)`, `R = N / t`, `CF = A(REF) / R(REF)`,
 `A(Prob) = CF · R(Prob)`, `C(Prob) = A(Prob) / m(Prob)`.
 
-## Chain variant names
-
-The separated uranium variant is **chem-sptd** in short places (legend, table
-columns, `auto_detect.csv`, PDF file names) and **chemically separated** where
-the name is written out. Older spellings (`20y`, `glas`, `getrennt`) are still
-accepted in commands and saved settings - only never displayed.
-
 ## Decay-scheme pages
 
 Every scheme reads left to right: parent level, the daughter's levels with
