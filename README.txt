@@ -128,8 +128,9 @@ The form on the left is grouped into sections 1 to 6:
      Every range becomes one PDF page; add ranges, remove unwanted ones.
      "Log-scale views" adds a version with a logarithmic counts axis to
      every range - the linear pages stay as they are.
-     Relevant for all three modes: Manual Overlay and Auto Detect use them
-     for the PDF pages; Interactive Mode uses them for the report pages.
+     Relevant for Manual Overlay and Auto Detect: they use them for the PDF
+     pages. Interactive Mode does not use them (since V0.24) - its report
+     pages are shaped by the window's own "PDF-preferences" button.
 
   6 Compton pattern analysis
      Compton analysis on/off, sensitivity "robust" (clear edges only) or
@@ -322,7 +323,8 @@ The form on the left is grouped into sections 1 to 6:
      (Shift + wheel sideways).
 
   Menus
-     File    : open INPUT folder, OUTPUT folder, result PDF, quit
+     File    : open INPUT folder, OUTPUT folder, result PDF,
+               activity calculator (V0.25+), quit
      Settings: save preferences, restore default ranges, hide the title
                banner
      (V0.23: "Dark output" and "Open PDF afterwards" moved to the top-right
@@ -331,6 +333,36 @@ The form on the left is grouped into sections 1 to 6:
       checkbox - black background, glowing green text and lines, like a
       terminal; the functional colours keep their meaning.)
      Help    : ReadMe (README.txt) - this file, read in the window
+
+  Activity calculator (V0.25+)
+     A separate window that turns ROI counts into an activity concentration
+     (Bq/kg) - no spectrum analysis needed. Open it with the "Calculator"
+     button in the top-right row of the window, or via File > "Activity
+     calculator (Bq/kg)".
+
+     Reference (saved automatically): activity concentration (Bq/kg), mass
+     (kg), ROI counts and measuring time of one reference measurement. The
+     window derives the calibration factor CF = A(REF)/R(REF) (Bq per CPS).
+     Named reference sets can be saved, loaded, edited and deleted with a
+     file name (Save / Load / Delete / New).
+
+     Sample: name, net mass (kg), ROI counts, measuring time and the
+     uncertainty in % (default 25). Result: activity (Bq) and activity
+     concentration (Bq/kg) with the error range from -> to.
+
+     Plot: every saved measurement as a point with error bar, annotated
+     with name, nuclide and date - at most 5 points at a time, the rest via
+     the scroll bar. Click a point to load its values back; Shift+Click
+     marks a point (orange). "Save to PDF" exports the marked points (in
+     their own colour) plus an optional free-text note, in the window's
+     display mode (light / dark / matrix).
+
+     GEOMETRY NOTE (also a banner in the window): the sample measurement
+     must use exactly the same geometry as the reference measurement -
+     same container, same position, same detector setup. The calibration
+     factor only holds for that geometry; anything else voids CF - and
+     every result. ROI counts are net counts (background already
+     subtracted), e.g. the values the analysis reports for a peak.
 
 
 4. WHICH PAGES END UP IN THE PDF
@@ -419,7 +451,7 @@ Start notes in short: section 5 above; the window writes gui/app.log.
 7. VERSION
 ----------
 The running number sits small and grey in the bottom-right corner of the
-window, and in the title of the ReadMe window (currently V0.24). Every
+window, and in the title of the ReadMe window (currently V0.26). Every
 change of the interface gets the next number. The detailed development
 notes live in the author's diary (German), which is kept out of this
 repository; every state is also kept as a tag/commit here.
@@ -468,6 +500,23 @@ repository; every state is also kept as a tag/commit here.
                 button (plot ranges, log views, decay schemes - added only by this selection), section
                 5 no longer feeds the interactive report; checkbox texts wrap
                 instead of being cut off
+  V0.25         Activity calculator: a separate window (Calculator button in
+                the top-right row, File menu) turns ROI counts into Bq/kg via
+                a calibration factor from a reference measurement; the
+                measurement history as a plot with error bars - click a point
+                to load it, scroll bar for the rest
+  V0.26         Calculator: named reference sets (save / load / edit /
+                delete); "Save to PDF" exports the Shift+Click-marked points -
+                renumbered in selection order (1..k, the original measurement
+                number in the label) - plus an optional free-text note, in the
+                window's mode (light / dark / matrix); fixes: a crash when a
+                PDF ran after the calculator had been opened, the plot's
+                scroll window (at most 5 points, the scroll bar drawn by the
+                app - system colours had hidden it), the selection ring
+                visible on marked points. Interactive Mode: the ROI integrates
+                to the signal feet - the same foot search as Manual Overlay
+                (before: a fixed +-FWHM window that broke off on the
+                continuum); the interactive FWHM subtracts the local baseline
 
 DATA_SOURCES.txt names the reference works behind the numbers (BIPM - Table of
 Radionuclides, volumes 1-8, and ICRP), the license terms of that material and

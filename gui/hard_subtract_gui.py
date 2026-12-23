@@ -64,6 +64,9 @@ ENGINE_PATH = os.path.join(ROOT, "hard_subtract.py")
 INPUT_DIR = os.path.join(ROOT, "INPUT")
 OUTPUT_DIR = os.path.join(ROOT, "OUTPUT")
 PREVIEW_DIR = os.path.join(HERE, "_preview")
+# V0.26: Decay-Scheme-Schnellansicht - hier entstehen die PNG-Zwischendateien
+# des Viewers (Laufzeit-Daten, wie _preview).
+SCHEME_VIEW_DIR = os.path.join(HERE, "_scheme_viewer")
 # ReadMe as plain text, opened inside the window (Help > ReadMe). It sits next
 # to the program so it travels with the project folder.
 README_PATH = os.path.join(ROOT, "README.txt")
@@ -75,7 +78,7 @@ GITHUB_URL = "https://github.com/SNE-OPEN-LAB/Gamma-Ninja"
 # next number: 0.1 -> 0.2 -> 0.3 ... (a bigger change bumps the whole number).
 # The matching note for each number is kept in the development diary
 # (App_Hinweise.txt, German), which stays out of this repository.
-APP_VERSION = "0.24"
+APP_VERSION = "0.26"
 APP_VERSION_LABEL = f"V{APP_VERSION}"
 
 # Quality of the page preview inside the window. The pages are exported clearly
@@ -524,6 +527,8 @@ class GammaGui:
         self.full_view: Optional[Dict[str, object]] = None
         # ReadMe window (Help > ReadMe), kept as one window: {top, text, muted}
         self.readme_view: Optional[Dict[str, object]] = None
+        # Activity calculator window (File > Activity calculator, V0.25)
+        self.calculator = None
         self.preview_target_px = 900     # plain copy for the worker thread
         self.src_path: Optional[str] = None
         self.src_img = None              # current page as PIL image (RGB)
@@ -759,6 +764,9 @@ class GammaGui:
         file_menu.add_command(label="Open INPUT folder", command=self.open_input_dir)
         file_menu.add_command(label="Open OUTPUT folder", command=self.open_output_dir)
         file_menu.add_command(label="Open result PDF", command=lambda: self._open_path(self.pdf_path))
+        file_menu.add_separator()
+        file_menu.add_command(label="Activity calculator (Bq/kg)",
+                              command=self._open_calculator)
         file_menu.add_separator()
         file_menu.add_command(label="Quit", command=self._on_close)
         menu.add_cascade(label="File", menu=file_menu)
@@ -1147,6 +1155,10 @@ class GammaGui:
                                       command=lambda: None)
         self.help_button.pack(side="right", padx=(0, 6))
         self.help_button.bind("<Button-1>", self._open_help_menu)
+        # V0.27: the activity calculator got its own button in this top-right
+        # row, left of Help (the File-menu item opens the same window).
+        ttk.Button(out_row, text="Calculator", width=9,
+                   command=self._open_calculator).pack(side="right", padx=(0, 6))
         self.matrix_box = ttk.Checkbutton(
             out_row, text="Matrix mode (green on black)",
             variable=self.matrix_var, command=self._on_matrix_toggle)
@@ -2811,6 +2823,49 @@ class GammaGui:
         except Exception:
             menu.post(x, y)
 
+    # --- Activity calculator (V0.25) ----------------------------------------
+
+    def _open_calculator(self) -> None:
+        """Opens the Bq/kg activity calculator in its own window (File menu).
+        The math lives in calculator_window.py (next to this file); the
+        reference values and the measurement history are kept in
+        gui/calculator.json."""
+        if self.calculator is not None:
+            try:
+                top = self.calculator.top
+                if top is not None and top.winfo_exists():
+                    top.lift()
+                    top.focus_force()
+                    return
+            except tk.TclError:
+                pass
+            self.calculator = None
+        try:
+            if HERE not in sys.path:
+                sys.path.insert(0, HERE)
+            from calculator_window import ActivityCalculatorWindow
+        except Exception as exc:
+            messagebox.showerror("Activity calculator",
+                                 f"calculator_window.py could not be loaded:\n{exc}")
+            return
+        # the app's own nuclide table fills the nuclide dropdown
+        try:
+            nuclides = [(key, self._symbol(key))
+                        for key, _label in self._nuclide_master()]
+        except Exception:
+            nuclides = None
+        self.calculator = ActivityCalculatorWindow(
+            self.root, palette=self._palette(), nuclides=nuclides,
+            on_close=self._calculator_closed,
+            # V0.33: the PDF export follows the window's display mode -
+            # light / dark / matrix, asked at save time (the mode can
+            # change while the calculator is open).
+            get_mode=lambda: ("matrix" if self.matrix_var.get()
+                              else ("dark" if self.dark_var.get() else "light")))
+
+    def _calculator_closed(self) -> None:
+        self.calculator = None
+
     # --- ReadMe (README.txt from the project folder) -------------------------
 
     README_WIDTH = 86      # characters of the text field (Menlo 10)
@@ -3302,6 +3357,9 @@ class InteractiveModeWindow:
         self.pdf_scheme_chains: List[Tuple[str, str]] = []  # (Ketten-Key, Variante)
         self._pdf_prefs_win: Optional[tk.Frame] = None
         self._pdf_scheme_rows: List[Tuple[str, str, str]] = []  # (Label, Typ, Key)
+        # V0.26: Decay-Scheme-Schnellansicht - Dropdown-Panel + Viewer-Fenster
+        self._scheme_drop: Optional[tk.Frame] = None
+        self._scheme_view_wins: List[tk.Toplevel] = []
         self.multi_win: Optional[tk.Frame] = None
         self._multi_marks: List[Dict[str, object]] = []
         self._pan = None
@@ -3346,6 +3404,12 @@ class InteractiveModeWindow:
         # 22.12. (Nutzer-Wunsch): PDF-Einstellungen dieses Fensters (Ranges,
         # Log-Ansichten, zusaetzliche Schemata) - ersetzt die Abhaengigkeit
         # von Sektion 5.
+        # V0.26 (Nutzer-Wunsch): Decay-Schemes kurz ansehen - Button oeffnet
+        # ein Dropdown (Ketten + Nuklide mit Schema); die Auswahl erscheint
+        # in einem eigenen viewer Fenster mit Close-Button. Rein zum Ansehen,
+        # ohne Einfluss auf den PDF-Report.
+        ttk.Button(bar, text="Decay schemes",
+                   command=self._open_scheme_dropdown).pack(side="left", padx=(8, 0))
         ttk.Button(bar, text="PDF-preferences",
                    command=self._open_pdf_prefs).pack(side="left", padx=(8, 0))
         ttk.Button(bar, text="To PDF report",
@@ -4974,6 +5038,196 @@ class InteractiveModeWindow:
         variants = [str(v) for v in (self.engine.chain_variants(key) or ["default"])]
         pref = str((getattr(self.gui, "chain_variant_choice", {}) or {}).get(key) or "")
         return pref if pref in variants else variants[0]
+
+    # --- Decay-Scheme-Schnellansicht (V0.26, Nutzer-Wunsch) -----------------
+
+    def _scheme_entries(self) -> List[Tuple[str, str, str]]:
+        """(Label, Art, Key) fuer das Scheme-Dropdown: zuerst die
+        Zerfallsketten, dann die Einzelnuclide mit gespeichertem Schema."""
+        eng = self.gui.engine
+        entries: List[Tuple[str, str, str]] = []
+        chain_mod = getattr(eng, "CHAIN_SCHEMES_MODULE", None)
+        chains = (getattr(chain_mod, "CHAIN_SCHEMES", None) or {}) \
+            if chain_mod is not None else {}
+        for key in chains:
+            entries.append((f"{self.gui._symbol(key)} series", "chain",
+                            str(key)))
+        nuc_mod = getattr(eng, "NUCLIDE_SCHEMES_MODULE", None)
+        if nuc_mod is not None and hasattr(nuc_mod, "has_nuclide_scheme"):
+            label_fn = getattr(eng, "nuclide_label", None)
+            for key in sorted(eng.NUCLIDES.keys(), key=str.lower):
+                try:
+                    if not nuc_mod.has_nuclide_scheme(str(key)):
+                        continue
+                except Exception:
+                    continue
+                if callable(label_fn):
+                    try:
+                        label = str(label_fn(key))
+                    except Exception:
+                        label = self.gui._symbol(key)
+                else:
+                    label = self.gui._symbol(key)
+                entries.append((label, "nuclide", str(key)))
+        return entries
+
+    def _open_scheme_dropdown(self) -> None:
+        """'Decay schemes'-Button: Dropdown-Liste mit den Zerfallsketten und
+        den Einzel nucliden, fuer die ein Schema gespeichert ist.
+        Doppelklick (oder Enter) zeigt die Auswahl in einem eigenen
+        Viewer-Fenster mit Close-Button - rein zum Ansehen, ohne Einfluss
+        auf den PDF-Report. (Nutzer-Wunsch 23.12.)"""
+        if self._scheme_drop is not None:
+            try:
+                self._scheme_drop.destroy()
+            except tk.TclError:
+                pass
+            self._scheme_drop = None
+            return
+        entries = self._scheme_entries()
+        if not entries:
+            messagebox.showinfo(
+                "Decay schemes",
+                "No decay schemes are stored (nuclide_schemes.py /"
+                " chain_schemes.py missing?).")
+            return
+        pal = self._panel_pal()
+        box = tk.Frame(self.top, bg=pal["box"], highlightthickness=1,
+                       highlightbackground=pal["grid"])
+        self._scheme_drop = box
+        tk.Label(box, text="Decay schemes - double-click to show",
+                 bg=pal["box"], fg=pal["fg"],
+                 font=("Helvetica", 10, "bold")).pack(anchor="w", padx=8,
+                                                      pady=(6, 2))
+        body = tk.Frame(box, bg=pal["box"])
+        body.pack(fill="both", expand=True, padx=8, pady=(2, 4))
+        lst = tk.Listbox(body, height=14, width=24, exportselection=False,
+                         bg=pal["box"], fg=pal["fg"], font=("Helvetica", 10),
+                         selectbackground=pal["grid"],
+                         highlightthickness=0)
+        sb = tk.Scrollbar(body, orient="vertical", command=lst.yview)
+        lst.configure(yscrollcommand=sb.set)
+        lst.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        for label, _kind, _key in entries:
+            lst.insert("end", label)
+
+        def _open_sel(_e=None) -> None:
+            sel = lst.curselection()
+            if not sel:
+                return
+            label, kind, key = entries[sel[0]]
+            self._show_scheme_window(kind, key, label)
+
+        lst.bind("<Double-Button-1>", _open_sel)
+        lst.bind("<Return>", _open_sel)
+
+        def _close() -> None:
+            try:
+                box.destroy()
+            except tk.TclError:
+                pass
+            self._scheme_drop = None
+
+        ttk.Button(box, text="Close", width=8, command=_close).pack(
+            anchor="e", padx=8, pady=(0, 6))
+        box.place(x=12, y=42)   # unter der Top-Leiste (wie PDF-preferences)
+        box.lift()
+
+    def _show_scheme_window(self, kind: str, key: str, label: str) -> None:
+        """Zeichnet ein Decay-Schema als PNG (ueber die Scheme-Module der
+        Engine - dieselben wie fuer die PDF-Seiten, hier aber nur als
+        Datei) und zeigt es in einem eigenen Fenster mit Close-Button.
+        Rein zum Ansehen: es entsteht KEINE PDF-Seite."""
+        eng = self.gui.engine
+        dark = bool(self.gui.dark_var.get()) or bool(self.gui.matrix_var.get())
+        # Dropdown schliessen; Viewer-Fenster bleibt offen
+        if self._scheme_drop is not None:
+            try:
+                self._scheme_drop.destroy()
+            except tk.TclError:
+                pass
+            self._scheme_drop = None
+        self._scheme_view_wins = [w for w in self._scheme_view_wins
+                                  if w.winfo_exists()]
+        try:
+            os.makedirs(SCHEME_VIEW_DIR, exist_ok=True)
+            png = os.path.join(SCHEME_VIEW_DIR, f"{kind}_{key}.png")
+            ok = 0
+            # V0.26 (Nutzer-Wuensche): (a) hoehere Aufloesung - dpi 110 ->
+            # 200, 1600x900 (3200x1800 px), das Scheme-Modul skaliert Text/
+            # Linien mit dem dpi mit; (b) bei Ketten: Gold-Umrandung fuer
+            # die Nuklide, die in DIESEM Fenster identifiziert wurden
+            # (self.marks) - wie die leuchtende Markierung im Overlay-Modus.
+            highlight: Optional[Dict[str, bool]] = None
+            if kind == "chain":
+                hl: Dict[str, bool] = {}
+                for m in (getattr(self, "marks", None) or []):
+                    nu = str(m.get("nuclide") or "").strip().lower()
+                    if nu:
+                        hl[nu] = True
+                highlight = hl or None
+                mod = getattr(eng, "CHAIN_SCHEMES_MODULE", None)
+                if mod is not None:
+                    ok = int(mod.save_chain_scheme_page(
+                        key, "", out_path=png,
+                        width=1600, height=900, dpi=200, dark=dark,
+                        highlight=highlight) or 0)
+            else:
+                mod = getattr(eng, "NUCLIDE_SCHEMES_MODULE", None)
+                if mod is not None:
+                    lines = {key: list(eng.NUCLIDES.get(key, []))}
+                    ok = int(mod.save_nuclide_scheme_pages(
+                        [key], out_path=png,
+                        width=1600, height=900, dpi=200, dark=dark,
+                        engine_lines=lines) or 0)
+        except Exception as exc:
+            messagebox.showerror("Decay scheme",
+                                 f"Could not draw the scheme:\n{exc}")
+            return
+        if not ok or not os.path.isfile(png):
+            messagebox.showinfo("Decay scheme",
+                                "No scheme stored for this entry.")
+            return
+        # Viewer-Fenster (eigenes Toplevel, dunkel wie die GUI)
+        top = tk.Toplevel(self.top)
+        top.title(f"Decay scheme - {label} (view only)")
+        pal = self.gui._palette()
+        try:
+            top.configure(bg=pal["panel"])
+        except (tk.TclError, KeyError):
+            pass
+        head = ttk.Frame(top)
+        head.pack(fill="x", padx=8, pady=(6, 2))
+        head_txt = f"{label} - decay scheme (view only, not in the PDF)"
+        if highlight:
+            head_txt += "  ·  gold = identified in this spectrum"
+        ttk.Label(head, text=head_txt,
+                  font=("Helvetica", 10, "bold")).pack(side="left")
+        ttk.Button(head, text="Close", width=8,
+                   command=lambda t=top: t.destroy()).pack(side="right")
+        try:
+            img = Image.open(png)
+            img.load()
+            img = img.convert("RGBA")
+            max_w = max(600, min(1500, top.winfo_screenwidth() - 120))
+            max_h = max(400, min(900, top.winfo_screenheight() - 160))
+            img.thumbnail((max_w, max_h), Image.LANCZOS)
+            # gleiche leichte Schaerfung wie die PDF-Vorschau im Hauptfenster
+            img = img.filter(ImageFilter.UnsharpMask(
+                radius=PREVIEW_SHARPEN_RADIUS, percent=PREVIEW_SHARPEN_PERCENT,
+                threshold=PREVIEW_SHARPEN_THRESHOLD))
+            photo = ImageTk.PhotoImage(img)
+        except Exception as exc:
+            messagebox.showerror("Decay scheme",
+                                 f"Could not show the image:\n{exc}")
+            return
+        holder = tk.Label(top, image=photo, bg=pal["bg"])
+        holder.image = photo          # Referenz halten, sonst GC
+        holder.pack(padx=8, pady=(2, 8))
+        top.protocol("WM_DELETE_WINDOW", lambda t=top: t.destroy())
+        self._scheme_view_wins.append(top)
+        top.lift()
 
     def _open_pdf_prefs(self) -> None:
         """Panel ueber dem Plot (wie das Auswahlfenster) mit den PDF-

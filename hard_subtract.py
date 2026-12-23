@@ -15159,10 +15159,17 @@ def append_chain_scheme_pages(
     fmt: str,
     width: int,
     height: int,
+    identified: Optional[List[str]] = None,
 ) -> int:
     """Eine Schema-Seite pro gewaehlter Zerfallsreihe, direkt nach den
     Spektrum-Seiten: dominante Kette inkl. Nuklide ohne Gamma-Linien, die
-    Gamma-Nuklide dieser Variante leuchtend markiert (chain_schemes.py)."""
+    Gamma-Nuklide dieser Variante leuchtend markiert (chain_schemes.py).
+
+    identified (V0.26, Nutzer-Wunsch fuer den interaktiven Report): Liste
+    von Nuklid-Keys, die im Spektrum WIRKLICH annotiert (markiert) wurden.
+    Ist sie uebergeben, werden nur diese Nuklide golden umrandet (leere
+    Liste = keine Umrandung); ohne den Parameter gilt der bisherige Modus
+    (alle Gamma-Nuklide der Auswertung dieser Variante leuchten)."""
     if not chain_specs:
         return 0
     if CHAIN_SCHEMES_MODULE is None:
@@ -15179,7 +15186,12 @@ def append_chain_scheme_pages(
         if not CHAIN_SCHEMES_MODULE.has_scheme(key):
             print(f"Chain scheme page skipped: no scheme is stored yet for {nuclide_label(key)}.")
             continue
-        fitted, strong = chain_scheme_highlights(key, cv)
+        if identified is None:
+            fitted, strong = chain_scheme_highlights(key, cv)
+        else:
+            # V0.26: nur die im Spektrum annotierten Nuklide golden umranden.
+            fitted = {str(k).strip().lower(): True for k in identified if str(k).strip()}
+            strong = {}
         series = (CHAIN_DISPLAY_NAMES_EN.get(key)
                   or CHAIN_SCHEMES_MODULE.scheme_series_label(key))
         variant_en = CHAIN_VARIANT_LABELS_EN.get(cv, cv or "")
@@ -15202,9 +15214,14 @@ def append_chain_scheme_pages(
         if written:
             count += 1
             if pdf_pages is not None:
+                if identified is None:
+                    what = (f"{len(fitted)} nuclides marked with "
+                            f"gamma lines")
+                else:
+                    what = (f"{len(fitted)} nuclides identified in the "
+                            f"spectrum marked")
                 print(f"Chain scheme page added: {series} "
-                      f"[{variant_en}] - {len(fitted)} nuclides marked with "
-                      f"gamma lines")
+                      f"[{variant_en}] - {what}")
             else:
                 print(f"Chain scheme written: {out_path}")
     return count
@@ -15710,12 +15727,47 @@ def interactive_chain_hints(
     return hints
 
 
+def _interactive_local_stats(
+    energies: List[float], ys: List[float], lo: float, hi: float,
+) -> Tuple[float, float]:
+    """(baseline, sigma) around the window [lo, hi]: the median of the side
+    bands next to the signal - the same idea as the baseline estimate of the
+    peak search (the bins just left and right of the peak window).
+
+    V0.28 (Nutzer-Bug): the interactive FWHM/ROI evaluation ignored the
+    continuum under a signal - a peak sitting on ~39 counts read too narrow.
+    """
+    n = min(len(energies), len(ys))
+    if n < 4:
+        return 0.0, 0.0
+    energies, ys = energies[:n], ys[:n]
+    spacing = median_bin_spacing(energies)
+    band = max(hi - lo, 4.0 * spacing)
+    left = [ys[i] for i in range(n) if lo - band <= energies[i] < lo]
+    right = [ys[i] for i in range(n) if hi < energies[i] <= hi + band]
+    side = list(left) + list(right)
+    if len(side) < 4:
+        side = [ys[i] for i in range(n) if not (lo <= energies[i] <= hi)]
+    if len(side) < 4:
+        side = list(ys)
+    base = median(side)
+    sigma = robust_std(side, base)
+    return float(base), float(sigma)
+
+
 def interactive_peak_stats(
     energies: List[float], ys: List[float], x_center: float, radius_keV: float,
+    baseline: Optional[float] = None,
 ) -> Optional[Tuple[float, float, float]]:
     """(centroid, FWHM, ROI counts) of one marked signal around x_center on
     the given series. Parabolic centroid, half-maximum width, ROI = +-1.5 x
-    FWHM - the same numbers the table of the report prints."""
+    FWHM - the numbers the table of the report prints.
+
+    V0.28: the half-maximum walk subtracts a local baseline (median of the
+    side bands around the signal), like the manual/overlay evaluation does -
+    before, half was taken of the raw tip and a peak on a continuum read too
+    narrow. `baseline` can be handed in (the report computes it once per
+    mark); without it, it is estimated here."""
     n = len(energies)
     if n < 3:
         return None
@@ -15736,7 +15788,15 @@ def interactive_peak_stats(
     centroid = energies[k]
     if 0 < k < n - 1:
         centroid = energies[k] + frac * (energies[k + 1] - energies[k])
-    half = yk / 2.0
+    if baseline is None:
+        base, _sigma = _interactive_local_stats(
+            energies, ys, x_center - radius_keV, x_center + radius_keV)
+    else:
+        base = float(baseline)
+    if yk > base:
+        half = base + 0.5 * (yk - base)
+    else:
+        half = 0.5 * yk
     l = k
     while l > 0 and float(ys[l]) > half:
         l -= 1
@@ -15825,7 +15885,12 @@ def interactive_report(
         cx_raw = float(m.get("x", 0.0))
         cx = interactive_apply_fit(fit, cx_raw)
         radius = max(8.0, 1.5 * (model.fwhm(cx) or 8.0))
-        stats = interactive_peak_stats(corrected, nets, cx, radius)
+        # V0.28: local baseline + sigma around the signal (side bands), used
+        # for the baseline-corrected FWHM and for the foot search below.
+        base, sigma = _interactive_local_stats(corrected, disp_ys,
+                                               cx - radius, cx + radius)
+        stats = interactive_peak_stats(corrected, disp_ys, cx, radius,
+                                       baseline=base)
         line = m.get("line")
         key = m.get("nuclide") or None
         # V0.23.1: the mark sits exactly at the clicked position (no snap);
@@ -15850,9 +15915,38 @@ def interactive_report(
             # V0.23: ROI + FWHM representation like the manual overlay mode -
             # the red area (fill_between), the FWHM line and the triangle at
             # the tip come from these annotation fields.
-            width_roi = max(2.0 * fwhm, 4.0)
-            roi_lo = centroid - 0.5 * width_roi
-            roi_hi = centroid + 0.5 * width_roi
+            # V0.28 (Nutzer-Bug): the ROI integrates to the signal FEET with
+            # the same estimate_peak_foot the manual/overlay evaluation uses.
+            # Before, the ROI was a fixed +-1xFWHM window around the centroid
+            # - on a continuum it broke off long before the feet (Cs137 test:
+            # 89.9 % of the foot-ROI counts, edges still ~85 counts above the
+            # baseline of ~39). The +-FWHM window stays as the fallback for
+            # peaks without a findable foot.
+            foot_smoothing_eff = (1 if smooth_win > 1
+                                  else max(1, int(args.foot_smoothing)))
+            li = bisect.bisect_left(corrected, cx - radius)
+            hi_i = bisect.bisect_right(corrected, cx + radius)
+            peak_i = (max(range(li, hi_i), key=lambda i: disp_ys[i])
+                      if hi_i > li else None)
+            foot_left, foot_right = (None, None)
+            if peak_i is not None:
+                foot_left, foot_right = estimate_peak_foot(
+                    corrected, disp_ys, peak_i, baseline=base, sigma=sigma,
+                    peak_y=float(disp_ys[peak_i]), fwhm=fwhm,
+                    foot_fraction=args.foot_fraction,
+                    foot_sigma=args.foot_sigma,
+                    max_fwhm=args.foot_max_fwhm, confirm=args.foot_confirm,
+                    smoothing=foot_smoothing_eff,
+                    min_height=args.peak_min_height)
+            if (foot_left is not None and foot_right is not None
+                    and foot_right > foot_left):
+                roi_lo, roi_hi, roi_basis = (float(foot_left),
+                                             float(foot_right), "foot")
+            else:
+                width_roi = max(2.0 * fwhm, 4.0)
+                roi_lo = centroid - 0.5 * width_roi
+                roi_hi = centroid + 0.5 * width_roi
+                roi_basis = "fwhm"
             roi = integrate_roi(corrected, nets, roi_lo, roi_hi)
             peak_y = max([float(v) for i, v in enumerate(nets)
                           if roi_lo <= corrected[i] <= roi_hi] or [0.0])
@@ -15863,8 +15957,8 @@ def interactive_report(
                 fwhm_left=centroid - 0.5 * fwhm,
                 fwhm_right=centroid + 0.5 * fwhm,
                 fwhm_half_y=0.5 * peak_y,
-                roi_lo=roi_lo, roi_hi=roi_hi, roi_width=width_roi,
-                roi_basis="fwhm", nuclide_key=(str(key) if key else None)))
+                roi_lo=roi_lo, roi_hi=roi_hi, roi_width=roi_hi - roi_lo,
+                roi_basis=roi_basis, nuclide_key=(str(key) if key else None)))
             fwhm_txt, roi_txt = f"{fwhm:.1f}", f"{roi:.0f}"
         else:
             # V0.23: simple annotation like Auto Detect - dashed vertical line
@@ -16012,10 +16106,18 @@ def interactive_report(
         elif variants and _cv not in variants:
             _cv = str(variants[0])
         chain_specs.append((_ck, _cv))
+    # V0.26 (Nutzer-Wunsch): bei den Ketten-Schemes des interaktiven Reports
+    # werden nur die Nuklide golden umrandet, die in DIESEM Spektrum wirklich
+    # annotiert (markiert) wurden - nicht alle Gamma-Nuklide der Auswertung
+    # der Reihe (das bleibt der Modus von Manual/Auto).
+    identified = sorted({str(m.get("nuclide") or "").strip().lower()
+                         for m in (spec.get("marks") or [])
+                         if isinstance(m, dict) and m.get("nuclide")})
     if chain_specs:
         try:
             n_chain = append_chain_scheme_pages(
-                chain_specs, pdf_pages, output_dir, stem, "pdf", width, height)
+                chain_specs, pdf_pages, output_dir, stem, "pdf", width, height,
+                identified=identified)
             if n_chain:
                 print(f"Chain scheme page(s) added ({n_chain}): {pdf_path}")
         except Exception as exc:

@@ -10,7 +10,7 @@ get several PDF pages as the result.
 > semiconductor spectra will produce unreliable peak counts and nuclide
 > assignments.
 
-**Version V0.24** (22.12.2026) · Author: SNE-OPEN LAB · Interface and engine
+**Version V0.26** (23.12.2026) · Author: SNE-OPEN LAB · Interface and engine
 work: QWEN3.8 FlashNext & QWEN4 35B · Code checked for third-party content (SBOM) by SCANOSS.
 
 AI ASSISTED ENGINEERING:
@@ -176,7 +176,9 @@ Below section 1 the **Analysis Options** box holds the three ways to read a
 spectrum: **Interactive Mode** (V0.23, the preferred way), **Manual Overlay**
 (the old "Run analysis") and **Auto Detect** (top to bottom, in that order).
 "Dark output", "Open PDF afterwards" and
-"Matrix mode" (green on black) sit in the top-right row of the window.
+"Matrix mode" (green on black) sit in the top-right row of the window;
+the **Calculator** button next to them opens the activity calculator
+(V0.25+, see below).
 Preview of every PDF page in the window · File / Settings / Help menus.
 
 ## Interactive Mode (V0.23)
@@ -350,6 +352,42 @@ out (a stored sample no longer holds them); `--auto-all-half-lives` or
 `--auto-min-half-life DAYS` change that gate. Command line: `--auto-suggest`,
 `--auto-apply`, `--auto-smooth`, `--auto-min-score`, `--auto-variants`.
 
+## Activity calculator (V0.25+)
+
+A separate window that turns ROI counts into an activity
+concentration (Bq/kg) - no spectrum analysis needed. Open it with the
+**Calculator** button in the top-right row of the window, or via File →
+"Activity calculator (Bq/kg)".
+
+- **Reference (saved automatically):** activity concentration (Bq/kg),
+  mass (kg), ROI counts and measuring time of one reference measurement.
+  The window derives the calibration factor CF = A(REF) / R(REF)
+  (Bq per CPS) and remembers the values. **Named reference sets** can be
+  saved, loaded, edited and deleted with a file name (Save / Load /
+  Delete / New in the reference section).
+- **Sample:** name, net mass (kg), ROI counts, measuring time and the
+  uncertainty in % (default 25). Result: activity of the sample (Bq) and
+  activity concentration (Bq/kg) with the error range from → to.
+- **Plot:** every saved measurement as a point with error bar, annotated
+  with name, nuclide and date - at most 5 points at a time, the rest via
+  the scroll bar. Click a point to load its values back into the form;
+  **Shift+Click** marks a point (orange).
+- **Save to PDF:** exports the marked points (in their own colour) plus
+  an optional free-text note, in the window's display mode (light / dark
+  / matrix).
+
+> **Geometry note (also a banner in the window):** the sample measurement
+> must use **exactly the same geometry as the reference measurement** -
+> same container, same position, same detector setup. The calibration
+> factor only holds for that geometry; anything else voids CF - and every
+> result.
+
+ROI counts are net counts (background already subtracted), e.g. the
+values the analysis reports for a peak. The math follows
+`Cs137_Quantifizierung/Cs137_Quantifizierung.xlsx`:
+`A(REF) = C(LAB) · m(REF)`, `R = N / t`, `CF = A(REF) / R(REF)`,
+`A(Prob) = CF · R(Prob)`, `C(Prob) = A(Prob) / m(Prob)`.
+
 ## Chain variant names
 
 The separated uranium variant is **chem-sptd** in short places (legend, table
@@ -377,8 +415,8 @@ Everything the program says is English at the source: the log, the peak and
 calibration notes, the Compton findings, the Auto Detect tables, the `--help`
 text and the PDF report pages. German only remains in user input synonyms
 (`none` / `keine`, roles `full` / `roi` / `anchor` / `overlay` ...). The window opens in
-**dark mode**; untick "Dark output" in section 6 for white output (saved in
-`gui/gui_settings.json`).
+**dark mode**; untick "Dark output" in the top-right row of the window
+(V0.23) for white output (saved in `gui/gui_settings.json`).
 
 ## What each version changed
 
@@ -400,6 +438,8 @@ text and the PDF report pages. German only remains in user input synonyms
 | V0.22 | Auto Detect: one fingerprint window per decay chain, axis notes carry their own signal lines, a series that only borrows another series' fingerprint is named and held below the line - single nuclides untouched |
 | V0.23 | Interactive Mode: the net spectrum in its own window - pan and zoom, hover shows likely nuclides with a score, left click marks a signal and you identify and calibrate it yourself (candidate list, override, anchors marked green, chain auto-assign); the report PDF carries your signal table. UI: start buttons moved into the "Analysis Options" box below section 1, "Dark output" and "Open PDF afterwards" to the top-right row |
 | V0.24 | GUI look: the windows are dark grey in all modes - independent of the macOS system appearance - light colours only in the preview image and the PDF; own grey buttons with white text and a dark hover highlight; Interactive Mode: "PDF-preferences" button (plot ranges, log views, decay schemes from a drop-down - the schemes are added only by this selection), section 5 no longer feeds the interactive report; checkbox texts wrap instead of being cut off |
+| V0.25 | Activity calculator: a separate window (Calculator button in the top-right row, File menu) turns ROI counts into Bq/kg via a calibration factor from a reference measurement; the measurement history as a plot with error bars - click a point to load it, scroll bar for the rest |
+| V0.26 | Calculator: named reference sets (save / load / edit / delete); "Save to PDF" exports the Shift+Click-marked points - renumbered in selection order (1..k, the original measurement number in the label) - plus an optional free-text note, in the window's mode (light / dark / matrix); fixes: a crash when a PDF ran after the calculator had been opened, the plot's scroll window (at most 5 points, the scroll bar drawn by the app - system colours had hidden it), the selection ring visible on marked points. Interactive Mode: the ROI integrates to the signal feet - the same foot search as Manual Overlay (before: a fixed ±FWHM window that broke off on the continuum); the interactive FWHM subtracts the local baseline |
 
 The running version number sits small and grey in the bottom-right corner of the
 window and in the title of the ReadMe window.
