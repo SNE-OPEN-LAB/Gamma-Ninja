@@ -297,8 +297,6 @@ How it works, step by step:
    selected chain and nuclides, calibrates the axis over the calibration
    markers and evaluates the ROI/FWHM regions.
 
-![Gamma Ninja GUI](assets/Seven.png)
-
 6. **The result** lands in `OUTPUT`: a PDF named for its content
    (`2026-11-18_Eu155+K40_U238-sec.pdf`), `net.csv`, `roi.csv`, the page
    preview in the window and the log below it. "Open PDF afterwards"
