@@ -3375,15 +3375,20 @@ class InteractiveModeWindow:
         # Fenster-Hintergrundfarbe, damit das Fenster nicht der hellen/
         # dunklen macOS-System-Darstellung folgt.
         try:
-            self.top.configure(bg=gui._palette()["panel"])
+            panel_bg = gui._palette()["panel"]
+            self.top.configure(bg=panel_bg)
         except (tk.TclError, KeyError):
-            pass
+            panel_bg = None
         self.top.title(f"Gamma-Ninja - Interactive Mode (V{APP_VERSION})")
         self.top.geometry("1180x660")
         self.top.protocol("WM_DELETE_WINDOW", self._on_close)
 
         bar = ttk.Frame(self.top)
         bar.pack(fill="x", padx=6, pady=(6, 2))
+        # 24.12. (Nutzer-Wunsch): Referenz fuer die Mindest-Fensterbreite -
+        # beim ersten Oeffnen muss die ganze Leiste (inkl. "To PDF report")
+        # sichtbar sein (siehe _apply_fullscreen).
+        self._toolbar = bar
         ttk.Button(bar, text="Reset view", width=10,
                    command=self._reset_view).pack(side="left")
         ttk.Button(bar, text="Reset calibration", width=16,
@@ -3400,9 +3405,15 @@ class InteractiveModeWindow:
         # 24.12.2026 (Nutzer-Wunsch): Label + Slider + Hinweis in eine
         # umrandete Gruppe fassen, damit klar ist, wozu der Hinweistext
         # gehoert (highlight-Rahmen funktioniert auch im dunklen Modus).
+        # 24.12. (Nutzer-Wunsch, Windows): ein normales tk.Frame folgt nicht
+        # dem clam-Style und zeigte im dunklen Fenster den hellen System-
+        # Hintergrund - jetzt die Panel-Farbe wie ueberall (einheitlich
+        # dunkelgrau; im Matrix-Modus entsprechend schwarz).
+        _grp_bg = panel_bg if panel_bg else self.top.cget("bg")
         stretch_grp = tk.Frame(
-            bar, highlightthickness=1, highlightbackground="#8a8a8a",
-            highlightcolor="#8a8a8a", bd=0, padx=5, pady=2)
+            bar, bg=_grp_bg, highlightthickness=1,
+            highlightbackground="#8a8a8a", highlightcolor="#8a8a8a",
+            bd=0, padx=5, pady=2)
         stretch_grp.pack(side="left", padx=(8, 0))
         ttk.Label(stretch_grp, text="Stretch").pack(side="left")
         self.stretch_var = tk.DoubleVar(value=1.0)
@@ -3443,11 +3454,33 @@ class InteractiveModeWindow:
                    command=self._open_pdf_prefs).pack(side="left", padx=(8, 0))
         ttk.Button(bar, text="To PDF report",
                    command=self._to_pdf).pack(side="left", padx=(8, 0))
-        ttk.Label(
+        # 24.12. (Nutzer-Wunsch): Der Hinweistext ist Dekoration und darf bei
+        # schmalem Fenster als Erstes wegfallen - die Knöpfe vorher müssen
+        # immer rein passen (siehe _apply_fullscreen / Mindestbreite).
+        _hint_lbl = ttk.Label(
             bar,
             text="left click: mark / edit · right-drag: pan · wheel: zoom · "
                  "hover: candidates · green ring = calibration anchor",
-            foreground="#777777").pack(side="left", padx=(12, 0))
+            foreground="#777777")
+        _hint_lbl.pack(side="left", padx=(12, 0))
+        self._toolbar_hint = _hint_lbl
+        # 24.12. (Nutzer-Wunsch): Breiten einmal vermessen - mit und ohne
+        # Hinweistext. _apply_fullscreen vergroessert das Fenster auf die
+        # Knopfzeile, damit "To PDF report" beim ersten Oeffnen sichtbar ist;
+        # der Hinweistext (Dekoration) darf wegfallen, wenn er nicht voll
+        # Platz hat. Gemessen wird hier, weil winfo_reqwidth() direkt nach
+        # pack/pack_forget veraltet zurueckgibt.
+        try:
+            self.top.update_idletasks()
+            self._toolbar_w_hint = self._toolbar.winfo_reqwidth()
+            _hint_lbl.pack_forget()
+            self.top.update_idletasks()
+            self._toolbar_w_btns = self._toolbar.winfo_reqwidth()
+            _hint_lbl.pack(side="left", padx=(12, 0))
+            self.top.update_idletasks()
+        except tk.TclError:
+            self._toolbar_w_hint = 0
+            self._toolbar_w_btns = 0
 
         self.canvas = tk.Canvas(self.top, highlightthickness=0, cursor="crosshair")
         self.canvas.pack(fill="both", expand=True, padx=6, pady=(0, 6))
@@ -3712,6 +3745,38 @@ class InteractiveModeWindow:
                 sh = self.top.winfo_screenheight()
                 w = max(640, int(sw * 2 / 3))
                 h = max(480, int(sh * 2 / 3))
+                # 24.12. (Nutzer-Wunsch): beim ersten Oeffnen muss die ganze
+                # Werkzeugleiste - inklusive "To PDF report" - sichtbar sein.
+                # Unter Windows sind die Fonts breiter, die Leiste war im
+                # 2/3-Fenster zu eng und die rechten Knöpfe wurden abgeschnitten.
+                # Fenster also mindestens so breit wie die Leiste es verlangt
+                # (auf die Bildschirmbreite begrenzt; wird es dann noch zu
+                # eng, trifft es zuerst den Hinweistext ganz rechts, die
+                # Knöpfe bleiben sichtbar).
+                # 24.12. (Nutzer-Wunsch): die ganze Knopfzeile - inklusive
+                # "To PDF report" - muss beim Oeffnen sichtbar sein. Die
+                # Breiten wurden einmal gemessen (self._toolbar_w_hint /
+                # _toolbar_w_btns, siehe __init__). Der Hinweistext ist
+                # Dekoration: passt er nicht vollstaendig dazu, faellt er weg
+                # (statt halbiert); ist wieder Platz da, kommt er zurueck.
+                w_hint = getattr(self, "_toolbar_w_hint", 0)
+                w_btns = getattr(self, "_toolbar_w_btns", 0)
+                hint = getattr(self, "_toolbar_hint", None)
+                try:
+                    if w_hint and w_hint + 24 <= sw - 20:
+                        need = w_hint + 24
+                        if hint is not None:
+                            hint.pack(side="left", padx=(12, 0))
+                    elif w_btns:
+                        need = w_btns + 24
+                        if hint is not None:
+                            hint.pack_forget()
+                    else:
+                        need = 0
+                    if need > w:
+                        w = min(need, sw - 20)
+                except tk.TclError:
+                    pass
                 self.top.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
             except tk.TclError:
                 self.top.geometry("1180x660")
