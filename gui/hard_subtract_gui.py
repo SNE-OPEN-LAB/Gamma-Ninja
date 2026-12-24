@@ -3320,6 +3320,10 @@ class InteractiveModeWindow:
         self.temp_chain: List[Tuple[float, str]] = []
         self.manual_y = False
         self.log_y = False          # V0.23: symlog y-axis checkbox
+        # 24.12.2026 (Nutzer-Wunsch): "Stretch"-Slider = visueller Display-Gain
+        # (nur interaktives Fenster, nur linearer Modus). Exponent p<1 hebt
+        # kleine Signale sichtbar an; 1.0 = aus. Rein visuell.
+        self.stretch_p = 1.0
         self.y0 = 0.0
         self.y1 = 1.0
         self._ytop = 1.0          # visible max counts (set by _y_bounds)
@@ -3387,6 +3391,31 @@ class InteractiveModeWindow:
         self.log_y_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(bar, text="Log y-axis", variable=self.log_y_var,
                         command=self._toggle_log_y).pack(side="left", padx=(8, 0))
+        # 24.12.2026 (Nutzer-Wunsch): "Stretch"-Slider - visueller Gain NUR im
+        # interaktiven Fenster. Nichtlinearer Lift: kleine Signale werden
+        # sichtbar groesser, grosse bleiben oben; die Y-Achsen-Teilstriche
+        # wandern mit dem Lift mit und tragen weiter die WAHREN Counts. Im
+        # Log-Modus deaktiviert (Nutzer-Regel). Rein visuell - Daten, Peaks,
+        # Statistik und Exporte bleiben unangetastet.
+        # 24.12.2026 (Nutzer-Wunsch): Label + Slider + Hinweis in eine
+        # umrandete Gruppe fassen, damit klar ist, wozu der Hinweistext
+        # gehoert (highlight-Rahmen funktioniert auch im dunklen Modus).
+        stretch_grp = tk.Frame(
+            bar, highlightthickness=1, highlightbackground="#8a8a8a",
+            highlightcolor="#8a8a8a", bd=0, padx=5, pady=2)
+        stretch_grp.pack(side="left", padx=(8, 0))
+        ttk.Label(stretch_grp, text="Stretch").pack(side="left")
+        self.stretch_var = tk.DoubleVar(value=1.0)
+        self._stretch_scale = ttk.Scale(
+            stretch_grp, from_=1.0, to=100.0, variable=self.stretch_var,
+            command=self._on_stretch, length=110)
+        self._stretch_scale.pack(side="left", padx=(2, 0))
+        self._stretch_lbl = ttk.Label(stretch_grp, text="1x", width=4)
+        self._stretch_lbl.pack(side="left")
+        self._stretch_note = ttk.Label(
+            stretch_grp, text="visual only - data unchanged",
+            foreground="#777777")
+        self._stretch_note.pack(side="left", padx=(4, 0))
         self.fs_var = tk.BooleanVar(value=False)  # normal window at start; checkbox enables full screen
         ttk.Checkbutton(bar, text="Full screen", variable=self.fs_var,
                         command=self._apply_fullscreen).pack(side="left", padx=(8, 0))
@@ -3598,9 +3627,59 @@ class InteractiveModeWindow:
             return -(math.log10(-v) + 1.0)
         return v / lt
 
+    def _yview(self, v: float) -> float:
+        """24.12.2026 (Nutzer-Wunsch): Y-Wert im Anzeigeraum fuer Counts v.
+        Log-Modus: symlog (wie bisher). Linearer Modus: either die Counts
+        unveraendert (Stretch aus), oder der nichtlineare Lift
+        d(v) = v^p * top^(1-p) (Stretch an, p<1): das sichtbare Maximum
+        bleibt oben, kleine Signale wandern sichtbar nach oben. Normalisiert
+        am sichtbaren Maximum, damit d(top) = top - die Achse bleibt ehrlich:
+        die Teilstriche wandern mit dem Lift mit, tragen aber weiter die
+        WAHREN Counts. REIN visuell: _y_bounds, _value_at, Peak-Suche, Areas
+        und Exporte rechnen weiter mit den Rohdaten."""
+        if self.log_y:
+            return self._ysym(v)
+        p = self.stretch_p
+        if p >= 1.0:
+            return v
+        if v <= 0.0:
+            return 0.0
+        top = max(1.0, float(self._ytop))
+        return (v ** p) * (top ** (1.0 - p))
+
+    def _on_stretch(self, _val=None) -> None:
+        """24.12.2026 (Nutzer-Wunsch): 'Stretch'-Slider = visueller Gain.
+        Faktor 1x = aus; 100x = Exponent 0.2 (starker, aber noch sanfter
+        Lift). Der Regler wirkt NUR auf die Anzeige des interaktiven
+        Fensters: Daten, Peaks, Statistik und Exporte bleiben unangetastet;
+        die Y-Achse skaliert mit (Teilstriche wandern mit, echte Counts)."""
+        try:
+            f = float(self.stretch_var.get())
+        except (tk.TclError, ValueError):
+            f = 1.0
+        f = max(1.0, min(100.0, f))
+        # 1x -> p=1.0 (aus); 100x -> p=0.2 (linear dazwischen)
+        self.stretch_p = 1.0 if f <= 1.0 else 1.0 - 0.8 * (f - 1.0) / 99.0
+        try:
+            self._stretch_lbl.configure(text=f"{f:.0f}x")
+        except (tk.TclError, AttributeError):
+            pass
+        self.manual_y = False     # bounds im neuen Anzeigeraum neu bestimmen
+        self.redraw()
+
     def _toggle_log_y(self) -> None:
         self.log_y = bool(self.log_y_var.get())
         self.manual_y = False     # bounds recomputed in the new space
+        # 24.12.2026 (Nutzer-Regel): Stretch greift NUR im linearen Modus -
+        # im Log-Modus den Slider deaktivieren und den Hinweis umschalten
+        try:
+            self._stretch_scale.configure(
+                state="disabled" if self.log_y else "normal")
+            self._stretch_note.configure(
+                text="Log mode - stretch off" if self.log_y
+                else "visual only - data unchanged")
+        except (tk.TclError, AttributeError):
+            pass
         self.redraw()
 
     def _apply_smooth(self) -> None:
@@ -3744,7 +3823,7 @@ class InteractiveModeWindow:
             return ml + (e - x0) / sx * (W - ml - mr)
 
         def Y(v: float) -> float:
-            tv = self._ysym(v) if self.log_y else v
+            tv = self._yview(v)   # symlog (Log) / Stretch-Lift / linear
             return H - mb - (tv - y0) / sy * (H - mt - mb)
 
         self._X, self._Y = X, Y
@@ -3782,7 +3861,7 @@ class InteractiveModeWindow:
         k = 1
         while True:
             v = k * micro_y
-            tv = self._ysym(v) if self.log_y else v
+            tv = self._yview(v)   # Achsen-Teilstriche wandern mit dem Stretch mit
             if tv > y1 or v > self._ytop * 10.0:
                 break
             py = Y(v)
@@ -3849,10 +3928,11 @@ class InteractiveModeWindow:
             if not (x0 <= cx <= x1):
                 continue
             y_at = self._value_at(cx)
-            # the bounds live in the view space (symlog when log_y is on), so
-            # the mark value has to go through the same transform first -
-            # otherwise every mark above ~5 counts is culled in the log view
-            y_at_view = self._ysym(y_at) if self.log_y else y_at
+            # the bounds live in the view space (symlog when log_y is on,
+            # stretched when the slider is on), so the mark value has to go
+            # through the same transform first - otherwise marks get culled
+            # that are inside the (transformed) view
+            y_at_view = self._yview(y_at)
             if not (y0 <= y_at_view <= y1):
                 continue          # outside the current view: not drawn
             px = X(cx)

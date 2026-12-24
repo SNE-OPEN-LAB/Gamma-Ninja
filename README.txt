@@ -179,7 +179,14 @@ The form on the left is grouped into sections 1 to 6:
      starts as a normal window ("Full screen" checkbox toggles full screen);
      the "Log y-axis" checkbox keeps weak lines visible next to a strong
      one (the log pages of the PDF carry no bands, no FWHM and no
-     amplitude bars - the numbers stay in the table).
+     amplitude bars - the numbers stay in the table). The boxed "Stretch"
+     slider (1x-100x) is a gentle visual gain for the same goal: it lifts
+     weak lines next to a strong one in steps, so you can dial in just
+     enough lift instead of jumping to the log view. It acts only in the
+     linear view and switches itself off when "Log y-axis" is on. It is
+     display-only - it never touches the data, the peak search, the
+     statistics or the PDF export, and the counts axis rescales with it
+     (the ticks move but always keep their true counts).
 
      Hover: a small info box follows the cursor - the energy at the cursor
      and the likely nuclides with a score (0-100). A member of a decay

@@ -196,6 +196,13 @@ and the app writes a report of what you found.
    fit and all calibration anchors (the marks stay). The window starts as a
    normal window; the "Full screen" checkbox switches to full screen; the
    "Log y-axis" checkbox keeps weak lines visible next to a strong one.
+   The boxed **"Stretch"** slider (1×–100×) is a gentle visual gain for the
+   same goal: it lifts weak lines next to a strong one in *steps*, so you
+   can dial in just enough lift instead of jumping to the log view. It acts
+   **only in the linear view** and switches itself off when "Log y-axis" is
+   on. It is **display-only** - it never touches the data, the peak search,
+   the statistics or the PDF export, and the counts axis rescales with it
+   (the ticks move but always keep their true counts).
 2. **Hover** - a small info box follows the cursor: the energy at the cursor
    and the likely nuclides with a score 0-100. A member of a decay chain is
    named as such (e.g. Pb212 shows [thorium series]); while you hover such a
