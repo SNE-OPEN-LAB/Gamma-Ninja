@@ -54,16 +54,30 @@ import webbrowser
 from typing import Any, Dict, List, Optional, Tuple
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, simpledialog
 
 from PIL import Image, ImageFilter, ImageTk
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+# 25.12.2026: runder Button aus dem gemeinsamen Modul (gn_button.py) -
+# nutzt jetzt auch das Kalkulator-Fenster.
+from gn_button import (GNButton, _gn_font,  # noqa: E402
+                       _GN_PAD_X, _GN_SCALE)
 ROOT = os.path.dirname(HERE)
 ENGINE_PATH = os.path.join(ROOT, "hard_subtract.py")
 INPUT_DIR = os.path.join(ROOT, "INPUT")
 OUTPUT_DIR = os.path.join(ROOT, "OUTPUT")
 PREVIEW_DIR = os.path.join(HERE, "_preview")
+# 25.12.2026 (Nutzer-Wunsch, Net-Spectra-History): Ordner fuer automatisch
+# gespeicherte Netto-Spektren der interaktiven Sessions (Name + Zeitstempel),
+# aus dem das interaktive Fenster Spektren als Zusatz-Kurven laden kann.
+HISTORY_DIR = os.path.join(ROOT, "Net Spectra History")
+# Maximal Anzahl zusaetzlich uebereinander darstellbarer historischer Spektren
+# (Nutzer-Vorgabe: "theoretisch 30 Spektren uebereinander, maximal").
+MAX_OVERLAY_SPECTRA = 30
 # V0.26: Decay-Scheme-Schnellansicht - hier entstehen die PNG-Zwischendateien
 # des Viewers (Laufzeit-Daten, wie _preview).
 SCHEME_VIEW_DIR = os.path.join(HERE, "_scheme_viewer")
@@ -78,7 +92,7 @@ GITHUB_URL = "https://github.com/SNE-OPEN-LAB/Gamma-Ninja"
 # next number: 0.1 -> 0.2 -> 0.3 ... (a bigger change bumps the whole number).
 # The matching note for each number is kept in the development diary
 # (App_Hinweise.txt, German), which stays out of this repository.
-APP_VERSION = "0.26"
+APP_VERSION = "0.28"
 APP_VERSION_LABEL = f"V{APP_VERSION}"
 
 # Quality of the page preview inside the window. The pages are exported clearly
@@ -603,6 +617,9 @@ class GammaGui:
         self.input_note = None
         self.left_form = None
         self.saved_geometry = ""     # window size from the preferences, if any
+        # 25.12.2026: gespeicherte PDF-Preferences des interaktiven Fensters
+        # (wird in _load_settings gefuellt; Default = leer)
+        self._pdf_prefs_loaded: Dict[str, object] = {}
 
         self._build_ui()
         self._load_settings()
@@ -794,12 +811,12 @@ class GammaGui:
         self.background_label.pack(anchor="w", padx=6)
         row1 = ttk.Frame(sec1)
         row1.pack(fill="x", padx=6, pady=(2, 2))
-        ttk.Button(row1, text="Open INPUT folder", command=self.open_input_dir).pack(side="left")
-        ttk.Button(row1, text="Check files", width=14, command=self._refresh_input_labels).pack(
+        GNButton(row1, text="Open INPUT folder", command=self.open_input_dir).pack(side="left")
+        GNButton(row1, text="Check files", width=14, command=self._refresh_input_labels).pack(
             side="left", padx=(6, 0))
         row2 = ttk.Frame(sec1)
         row2.pack(fill="x", padx=6, pady=(0, 2))
-        self.swap_button = ttk.Button(row2, text="Swap roles", width=12, command=self._swap_input_roles)
+        self.swap_button = GNButton(row2, text="Swap roles", width=12, command=self._swap_input_roles)
         self.swap_button.pack(side="left")
         ttk.Label(row2, text="sample / background", foreground="#555555").pack(side="left", padx=(6, 0))
         self.input_note = ttk.Label(
@@ -817,13 +834,21 @@ class GammaGui:
                   "always record a background spectrum. Without one, the analysis "
                   "options below may produce wrong results or fail!"),
             wraplength=390, justify="left", font=("Helvetica", 9, "bold"))
-        # V0.23: the clip choice drives ALL analysis modes (engine --clip and
-        # the interactive window / report)
+        # V0.23: the clip choice drives the engine modes.
+        # 25.12.2026 (Nutzer-Wunsch + Bug): die Checkbox steuert NUR noch
+        # Manual Overlay + Auto Detect (engine --clip). Der Interactive Mode
+        # hat seine eigene "Clip negatives"-Checkbox im Menüband seines
+        # Fensters (eigene, gespeicherte Wahl self.interactive_clip_var) -
+        # vorher las er diese Checkbox hier mit und die Fenster-Anzeige
+        # klemmte die Kurve zusaetzlich immer auf 0 (Bug "cut off immer an").
         self.clip_neg_var = tk.BooleanVar(value=True)
         self.clip_neg_box = self._wrap_checkbutton(
-            sec1, "Clip negative net counts to 0 (all analysis modes)",
+            sec1, "Clip negative net counts to 0 (Manual Overlay + Auto Detect)",
             variable=self.clip_neg_var, command=self._save_settings)
         self.clip_neg_box.pack(anchor="w", padx=6, pady=(0, 4))
+        # 25.12.2026: eigene, gespeicherte Wahl des Interactive Mode
+        # (Checkbox im interaktiven Fenster); Default wie bisher: AN.
+        self.interactive_clip_var = tk.BooleanVar(value=True)
 
         # --- Analysis Options (V0.23): the three ways to read a spectrum --
         # Below section 1, as the decision tree of the PNG sketch: three boxes
@@ -840,7 +865,7 @@ class GammaGui:
         # 19.12. (Nutzer-Wunsch): grüner Farb-Dot vor dem Startknopf -
         # Gruen = Interactive Mode.
         _mode_dot(box_c, MODE_DOT_GREEN).pack(side="left", padx=(2, 5))
-        self.interactive_button = ttk.Button(
+        self.interactive_button = GNButton(
             box_c, text="Interactive Mode", command=self._start_interactive)
         self.interactive_button.pack(side="left")
         ttk.Label(
@@ -861,7 +886,7 @@ class GammaGui:
         # 19.12. (Nutzer-Wunsch): oranger Farb-Dot vor dem Startknopf -
         # Orange = Manual Overlay.
         _mode_dot(box_b, MODE_DOT_ORANGE).pack(side="left", padx=(2, 5))
-        self.start_button = ttk.Button(box_b, text="Manual Overlay",
+        self.start_button = GNButton(box_b, text="Manual Overlay",
                                        command=self._start_run)
         self.start_button.pack(side="left")
         ttk.Label(
@@ -881,7 +906,7 @@ class GammaGui:
         row_a = ttk.Frame(box_a)
         row_a.pack(fill="x")
         _mode_dot(row_a, MODE_DOT_RED).pack(side="left", padx=(2, 5))
-        self.auto_button = ttk.Button(row_a, text="Auto Detect",
+        self.auto_button = GNButton(row_a, text="Auto Detect",
                                       command=self._start_auto_run)
         self.auto_button.pack(side="left")
         # 22.12. (Nutzer-Wunsch): "also" gestrichen + Text bricht um.
@@ -959,7 +984,7 @@ class GammaGui:
         entry = ttk.Entry(filter_row, textvariable=self.nuc_filter_var, width=18)
         entry.pack(side="left", padx=(4, 6))
         entry.bind("<KeyRelease>", lambda e: self._refresh_nuclide_list())
-        ttk.Button(filter_row, text="Clear selection", width=16,
+        GNButton(filter_row, text="Clear selection", width=16,
                    command=self._clear_nuclide_selection).pack(side="left")
         self.nuc_note = ttk.Label(
             sec3,
@@ -1023,12 +1048,12 @@ class GammaGui:
         self.nuc_role_note.pack(anchor="w", padx=6, pady=(4, 2))
         role_row = ttk.Frame(sec3b)
         role_row.pack(fill="x", padx=6, pady=(0, 2))
-        ttk.Button(role_row, text="all calib", width=10,
+        GNButton(role_row, text="all calib", width=10,
                    command=lambda: self._set_all_nuclide_roles("full")).pack(side="left")
-        ttk.Button(role_row, text="all ROI", width=9,
+        GNButton(role_row, text="all ROI", width=9,
                    command=lambda: self._set_all_nuclide_roles("roi")).pack(
             side="left", padx=(4, 0))
-        ttk.Button(role_row, text="all overlay", width=11,
+        GNButton(role_row, text="all overlay", width=11,
                    command=lambda: self._set_all_nuclide_roles("overlay")).pack(
             side="left", padx=(4, 0))
         self.nuc_role_frame = ttk.Frame(sec3b)
@@ -1073,15 +1098,15 @@ class GammaGui:
         self.range_entry.pack(side="left", padx=(4, 6))
         self.range_entry.insert(0, "30-700")
         self.range_entry.bind("<Return>", lambda e: self._add_range())
-        ttk.Button(range_row, text="Add", width=7, command=self._add_range).pack(side="left")
-        ttk.Button(range_row, text="Remove", width=8, command=self._remove_range).pack(
+        GNButton(range_row, text="Add", width=7, command=self._add_range).pack(side="left")
+        GNButton(range_row, text="Remove", width=8, command=self._remove_range).pack(
             side="left", padx=(4, 0))
         # 'Default' sits on its own line under Add / Remove: in one line the three
         # buttons plus the entry are wider than the form column (430 px) and the
         # last button was cut off at the right edge.
         range_default_row = ttk.Frame(sec5)
         range_default_row.pack(fill="x", padx=6, pady=(0, 6))
-        ttk.Button(range_default_row, text="Default", width=8, command=self._reset_ranges).pack(
+        GNButton(range_default_row, text="Default", width=8, command=self._reset_ranges).pack(
             side="left")
         ttk.Label(range_default_row, text="back to the three default ranges",
                   foreground="#555555").pack(side="left", padx=(8, 0))
@@ -1151,13 +1176,13 @@ class GammaGui:
         out_row.pack(fill="x", pady=(2, 0))
         # Help button (top right): a small menu with the ReadMe and a link to the
         # GitHub repository (updates). Clicking pops the menu under the button.
-        self.help_button = ttk.Button(out_row, text="Help", width=6,
+        self.help_button = GNButton(out_row, text="Help", width=6,
                                       command=lambda: None)
         self.help_button.pack(side="right", padx=(0, 6))
         self.help_button.bind("<Button-1>", self._open_help_menu)
         # V0.27: the activity calculator got its own button in this top-right
         # row, left of Help (the File-menu item opens the same window).
-        ttk.Button(out_row, text="Calculator", width=9,
+        GNButton(out_row, text="Calculator", width=9,
                    command=self._open_calculator).pack(side="right", padx=(0, 6))
         self.matrix_box = ttk.Checkbutton(
             out_row, text="Matrix mode (green on black)",
@@ -1171,15 +1196,15 @@ class GammaGui:
                         variable=self.open_pdf_var).pack(side="right", padx=(0, 6))
         nav = ttk.Frame(parent)
         nav.pack(fill="x", pady=(4, 2))
-        ttk.Button(nav, text="◀", width=4, command=lambda: self._step_page(-1)).pack(side="left")
+        GNButton(nav, text="◀", width=4, command=lambda: self._step_page(-1)).pack(side="left")
         self.page_box = ttk.Combobox(nav, state="readonly", width=52, font=("Helvetica", 10))
         self.page_box.pack(side="left", padx=6)
         self.page_box.bind("<<ComboboxSelected>>", lambda e: self._select_page_index())
-        ttk.Button(nav, text="▶", width=4, command=lambda: self._step_page(1)).pack(side="left")
-        ttk.Button(nav, text="Open OUTPUT", command=self.open_output_dir).pack(side="right")
-        ttk.Button(nav, text="Open PDF", command=lambda: self._open_path(self.pdf_path)).pack(
+        GNButton(nav, text="▶", width=4, command=lambda: self._step_page(1)).pack(side="left")
+        GNButton(nav, text="Open OUTPUT", command=self.open_output_dir).pack(side="right")
+        GNButton(nav, text="Open PDF", command=lambda: self._open_path(self.pdf_path)).pack(
             side="right", padx=(0, 6))
-        ttk.Button(nav, text="Full size", width=10, command=self._open_full_preview).pack(
+        GNButton(nav, text="Full size", width=10, command=self._open_full_preview).pack(
             side="right", padx=(0, 6))
         self.preview_zoom_box = ttk.Combobox(nav, state="readonly", width=8,
                                              values=list(PREVIEW_ZOOM_STEPS),
@@ -1205,7 +1230,7 @@ class GammaGui:
         self.log_hint = ttk.Label(log_head, text="(click to select / copy)",
                                   foreground="#777777")
         self.log_hint.pack(side="left")
-        ttk.Button(log_head, text="Clear log", command=self._clear_log).pack(side="right",
+        GNButton(log_head, text="Clear log", command=self._clear_log).pack(side="right",
                                                                             padx=(0, 6))
         # A Tk Text widget in the "disabled" state renders its text nearly
         # white on macOS, so the widget stays normal and typing is blocked by
@@ -1809,7 +1834,7 @@ class GammaGui:
                             command=lambda k=key: self._on_nuclide_role_toggle(k, "roi")).pack(
                 side="left")
             # Short label: the button sits in the row of its own nuclide.
-            ttk.Button(row, text="remove", width=8,
+            GNButton(row, text="remove", width=8,
                        command=lambda k=key: self._remove_nuclide(k)).pack(side="right")
         if not keys:
             ttk.Label(self.nuc_role_frame,
@@ -2199,11 +2224,18 @@ class GammaGui:
                 return
         self.status_var.set("Interactive mode: preparing the net spectrum ...")
         self.interactive_button.configure(state="disabled")
+        # 25.12.2026: die Clip-Choice des Interactive Mode kommt aus der
+        # EIGENEN Checkbox (Menüband des Fensters, gespeicherte Wahl) - nicht
+        # mehr aus Sektion 1. Der Wert wird hier im Main-Thread geholt und
+        # mitgegeben (sauberer als ein Tk-Var-Zugriff aus dem Worker).
+        clip = bool(self.interactive_clip_var.get())
         self._prepare_worker = threading.Thread(
-            target=self._prepare_interactive, args=(sample, background), daemon=True)
+            target=self._prepare_interactive, args=(sample, background, clip),
+            daemon=True)
         self._prepare_worker.start()
 
-    def _prepare_interactive(self, sample: str, background: str) -> None:
+    def _prepare_interactive(self, sample: str, background: str,
+                             clip: bool = True) -> None:
         """Worker thread: net spectrum, census smoothing, peak inventory,
         resolution model and the chain fingerprints of the inventory - the
         hover window answers everything from these numbers."""
@@ -2216,9 +2248,8 @@ class GammaGui:
                 b_rows = []
             n = min(len(s_rows), len(b_rows)) if b_rows else len(s_rows)
             energies = [float(s_rows[i][0]) for i in range(n)]
-            # the clip checkbox (section 1) drives this window too; in
-            # single-spectrum mode the sample IS the net spectrum
-            clip = bool(self.clip_neg_var.get())
+            # 25.12.2026: clip = die Wahl der Fenster-Checkbox (s. oben); in
+            # single-spectrum mode is the sample IS the net spectrum
             if b_rows:
                 nets = [(max(0.0, float(s_rows[i][1]) - float(b_rows[i][1]))
                          if clip else float(s_rows[i][1]) - float(b_rows[i][1]))
@@ -2240,10 +2271,14 @@ class GammaGui:
                 engine.DEFAULT_FWHM_EXPONENT)
             hints = engine.interactive_chain_hints(
                 peaks, model, energies[0], energies[-1])
+            # 25.12.2026: die Rohreihen + die verwendete Clip-Wahl kommen mit,
+            # damit das Fenster die Clip-Checkbox live umschalten kann (Netto
+            # aus den Rohdaten neu berechnen, ohne die CSV erneut zu laden).
             self._queue_put(("interactive", {
                 "sample": sample, "background": background,
                 "energies": energies, "nets": nets, "disp": disp,
                 "peaks": peaks, "model": model, "hints": hints,
+                "s_rows": s_rows, "b_rows": b_rows, "clip_used": clip,
             }))
         except Exception:
             self._queue_put(("log", traceback.format_exc()))
@@ -2616,13 +2651,13 @@ class GammaGui:
 
         controls = ttk.Frame(top)
         controls.pack(side="top", fill="x", padx=6, pady=(4, 2))
-        ttk.Button(controls, text="◀", width=4,
+        GNButton(controls, text="◀", width=4,
                    command=lambda: self._step_page(-1)).pack(side="left")
         title = ttk.Label(controls, text="", font=("Helvetica", 10))
         title.pack(side="left", padx=6)
-        ttk.Button(controls, text="▶", width=4,
+        GNButton(controls, text="▶", width=4,
                    command=lambda: self._step_page(1)).pack(side="left")
-        ttk.Button(controls, text="Close", command=top.destroy).pack(side="right")
+        GNButton(controls, text="Close", command=top.destroy).pack(side="right")
         zoom_box = ttk.Combobox(controls, state="readonly", width=8,
                                 values=list(PREVIEW_ZOOM_STEPS), font=("Helvetica", 10))
         zoom_box.set(self.preview_zoom_choice_full)
@@ -2926,8 +2961,8 @@ class GammaGui:
                          font=("Helvetica", 9), foreground=pal["muted"])
         hint.pack(side="left", padx=8)
         view["muted"] = hint
-        ttk.Button(head, text="Close", command=close).pack(side="right")
-        ttk.Button(head, text="Copy all",
+        GNButton(head, text="Close", command=close).pack(side="right")
+        GNButton(head, text="Copy all",
                    command=lambda: top.clipboard_append(text)).pack(side="right", padx=(0, 6))
 
         body_frame = ttk.Frame(top)
@@ -2981,6 +3016,21 @@ class GammaGui:
     # --- Preferences -----------------------------------------------------
 
     def _save_settings(self) -> None:
+        # 25.12.2026 (Nutzer-Bug): die PDF-Preferences duerfen NICHT mit
+        # {} ueberschrieben werden, nur weil gerade kein interaktives Fenster
+        # offen ist (das passierte bei jedem _save_settings aus der Haupt-
+        # GUI und loeschte die gespeicherten prefs der letzten Session).
+        # Stattdessen: wenn ein Fenster offen ist, dessen aktuelle Werte
+        # nehmen und als Zwischenstand merken; sonst den gemerkten Stand
+        # weiterreiben.
+        _iw = getattr(self, "interactive_window", None)
+        _pp = self._pdf_prefs_loaded or {}
+        if _iw is not None:
+            try:
+                _pp = _iw._pdf_prefs_dict()
+                self._pdf_prefs_loaded = _pp
+            except Exception:
+                pass
         data = {
             "chain": self.chain_var.get(),
             "chain_variants": self.chain_variant_choice,
@@ -2996,6 +3046,14 @@ class GammaGui:
             "dark": bool(self.dark_var.get()),
             "matrix": bool(self.matrix_var.get()),
             "clip_neg": bool(self.clip_neg_var.get()),
+            # 25.12.2026: eigene Wahl des Interactive Mode (Fenster-Menüband)
+            "interactive_clip": bool(self.interactive_clip_var.get()),
+            # 25.12.2026 (Nutzer-Wunsch): PDF-Preferences des interaktiven
+            # Fensters mit-speichern (Ranges, Log, Schemata, Sample/Bg-,
+            # History-Seite) - die naechste Session erbt sie. Siehe oben:
+            # _iw / _pp verhindern das Ueberschreiben mit {} ohne offenes
+            # Fenster.
+            "pdf_prefs": _pp,
             "chain_scheme": bool(self.chain_scheme_var.get()),
             "nuclide_scheme": bool(self.nuclide_scheme_var.get()),
             "header": bool(self.header_var.get()),
@@ -3065,6 +3123,12 @@ class GammaGui:
         self.dark_var.set(bool(data.get("dark", False)))
         self.matrix_var.set(bool(data.get("matrix", False)))
         self.clip_neg_var.set(bool(data.get("clip_neg", True)))
+        # 25.12.2026: eigene, gespeicherte Wahl des Interactive Mode
+        self.interactive_clip_var.set(bool(data.get("interactive_clip", True)))
+        # 25.12.2026 (Nutzer-Wunsch): gespeicherte PDF-Preferences des
+        # interaktiven Fensters - werden beim Oeffnen dort abgerufen
+        _pp = data.get("pdf_prefs")
+        self._pdf_prefs_loaded = _pp if isinstance(_pp, dict) else {}
         self.chain_scheme_var.set(bool(data.get("chain_scheme", True)))
         self.nuclide_scheme_var.set(bool(data.get("nuclide_scheme", True)))
         self.header_var.set(bool(data.get("header", True)))
@@ -3283,6 +3347,100 @@ class GammaGui:
         self.root.mainloop()
 
 
+class _SpectrumSelector(tk.Frame):
+    """25.12.2026 (Nutzer-Wunsch): Dropdown, um das AKTIVE Spektrum auszuwaehlen
+    (Farb-Swatch + Name). Eigens gezeichnet, weil eine tk-Combobox keine
+    Farben pro Eintrag zeigen kann: jedes geladene Spektrum hat seine eigene
+    Farbe; hier wird die Farbe und damit das Spektrum gewaehlt, an dem
+    gearbeitet wird (Markierungen + Kalibrierung)."""
+
+    def __init__(self, master, on_select, get_items, bg: str, fg: str,
+                 width: int = 200) -> None:
+        super().__init__(master, bg=bg)
+        self._on_select = on_select
+        self._get_items = get_items
+        self._bg = bg
+        self._fg = fg
+        self._width = width
+        self._row_h = 22
+        self._popup: Optional[tk.Toplevel] = None
+        self.btn = tk.Canvas(self, highlightthickness=0, bd=0,
+                             width=width, height=24, bg=bg)
+        self.btn.pack()
+        self.btn.bind("<Button-1>", self._toggle)
+        self.refresh()
+
+    def refresh(self) -> None:
+        items = self._get_items() or []
+        act = [it for it in items if it[3]] or items[:1]
+        c = self.btn
+        c.delete("all")
+        if not act:
+            c.create_text(self._width // 2, 12, text="no spectra",
+                          fill=self._fg, font=("Helvetica", 9))
+            return
+        _k, label, color, _a = act[0]
+        c.create_rectangle(6, 7, 18, 17, fill=color, outline="")
+        t = label if len(label) <= 22 else label[:21] + "…"
+        c.create_text(24, 12, text=t, anchor="w", fill=self._fg,
+                      font=("Helvetica", 9))
+        c.create_text(self._width - 8, 12, text="v", anchor="e",
+                      fill=self._fg, font=("Helvetica", 9))
+
+    def _toggle(self, _ev) -> None:
+        if self._popup is not None:
+            self._close()
+            return
+        items = self._get_items() or []
+        if not items:
+            return
+        top = tk.Toplevel(self)
+        top.overrideredirect(True)
+        top.configure(bg=self._bg)
+        h = self._row_h * len(items) + 8
+        cv = tk.Canvas(top, highlightthickness=0, bd=0, width=self._width,
+                       height=h, bg=self._bg)
+        cv.pack()
+        for i, (key, label, color, act) in enumerate(items):
+            y = 4 + i * self._row_h
+            if act:
+                cv.create_rectangle(2, y, self._width - 2, y + self._row_h - 2,
+                                    fill="#4c4c4c", outline="")
+            cv.create_rectangle(6, y + 6, 16, y + 16, fill=color, outline="")
+            t = label if len(label) <= 26 else label[:25] + "…"
+            cv.create_text(22, y + self._row_h // 2, text=t, anchor="w",
+                           fill=self._fg,
+                           font=("Helvetica", 9, "bold" if act else "normal"))
+
+        def _cv_click(e) -> None:
+            idx = (e.y - 4) // self._row_h
+            if 0 <= idx < len(items):
+                self._on_select(str(items[idx][0]))
+                self._close()
+
+        def _esc(_e) -> None:
+            self._close()
+
+        cv.bind("<Button-1>", _cv_click)
+        top.bind("<Escape>", _esc)
+        top.bind("<FocusOut>", lambda e: self._close())
+        self._popup = top
+        self.btn.update_idletasks()
+        x = self.btn.winfo_rootx()
+        y = self.btn.winfo_rooty() + self.btn.winfo_height() + 2
+        top.geometry(f"+{x}+{y}")
+        top.lift()
+
+    def _close(self) -> None:
+        if self._popup is not None:
+            try:
+                self._popup.destroy()
+            except tk.TclError:
+                pass
+            self._popup = None
+        self.refresh()
+
+
 class InteractiveModeWindow:
     """V0.23 - the net spectrum with the mouse.
 
@@ -3312,6 +3470,18 @@ class InteractiveModeWindow:
         self.peaks: List[Dict[str, float]] = list(data["peaks"])  # type: ignore
         self.model = data["model"]
         self.hints = data["hints"]
+        # 25.12.2026: Rohreihen + Clip-Choice (fuer die "Clip negatives"-
+        # Checkbox im Menueband des Fensters). s_rows/b_rows sind die
+        # geladenen (Energie, Counts)-Paare; clip_used = die Wahl beim Oeffnen.
+        self._s_rows: List[Any] = list(data.get("s_rows") or [])   # type: ignore
+        self._b_rows: List[Any] = list(data.get("b_rows") or [])   # type: ignore
+        self.clip_ib_var = tk.BooleanVar(value=bool(data.get("clip_used", True)))
+        # 25.12.2026 (Nutzer-Wunsch): Checkbox "Sample + background" - blendet
+        # die ROH-Spektren (Sample + Hintergrund, ohne Subtraktion) zusaetzlich
+        # in die interaktive Vorschau ein. _rp = gecachte (Energie, Sample,
+        # Background)-Reihen (kalibriert, sortiert, geglaettet) fuer den Draw.
+        self.show_raw_pair = tk.BooleanVar(value=False)
+        self._rp: Optional[Tuple[List[float], List[float], List[float]]] = None
         self.marks: List[Dict[str, object]] = []
         self.fit: Optional[Dict[str, object]] = None
         self.corrected: List[float] = list(self.energies)
@@ -3355,12 +3525,59 @@ class InteractiveModeWindow:
         # 22.12. (Nutzer-Wunsch): eigene PDF-Einstellungen dieses Fensters
         # (PDF-preferences-Button) - unabhaengig von Sektion 5: Ranges,
         # Log-Ansichten und zusaetzliche Zerfallsschemata.
-        self.pdf_ranges: List[Tuple[float, float]] = list(DEFAULT_RANGES)
-        self.pdf_log_view = tk.BooleanVar(value=False)
-        self.pdf_scheme_nucs: List[str] = []               # Nuklid-Keys mit Schema-Seite
-        self.pdf_scheme_chains: List[Tuple[str, str]] = []  # (Ketten-Key, Variante)
+        # 25.12.2026 (Nutzer-Wunsch): DIESE Einstellungen werden jetzt
+        # gespeichert (gui_settings.json "pdf_prefs") und beim Oeffnen des
+        # Fensters der vorherigen Session zurueckgegeben.
+        _prefs = getattr(self.gui, "_pdf_prefs_loaded", None) or {}
+        _rngs: List[Tuple[float, float]] = []
+        for _r in (_prefs.get("ranges") or []):
+            try:
+                _lo, _hi = float(_r[0]), float(_r[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if _hi > _lo >= 0:
+                _rngs.append((_lo, _hi))
+        self.pdf_ranges: List[Tuple[float, float]] = _rngs or list(DEFAULT_RANGES)
+        self.pdf_log_view = tk.BooleanVar(value=bool(_prefs.get("log_view", False)))
+        # 25.12.2026 (Nutzer-Wunsch): zusaetzliche PDF-Seite mit Sample- UND
+        # Hintergrund-Spektrum OHNE Subtraktion (Checkbox in den PDF-prefs).
+        self.pdf_raw_pair = tk.BooleanVar(value=bool(_prefs.get("raw_pair", False)))
+        # 25.12.2026 (Nutzer-Wunsch, Net-Spectra-History): geladene
+        # historische Spektren auch in die PDF-Ausgabe (eigene Seite).
+        self.pdf_hist_page = tk.BooleanVar(value=bool(_prefs.get("hist_page", False)))
+        # 25.12.2026 (Nutzer-Wunsch): die beiden Ueberlagerungs-Optionen
+        # schliessen sich AUS (entweder "Sample + background" ODER "all
+        # historic spectra" - beides zusammen geht nicht). Aeltere Settings
+        # mit beiden auf True werden hier normalisiert (Sample+Background
+        # bleibt, historische fallt raus).
+        if bool(self.pdf_raw_pair.get()) and bool(self.pdf_hist_page.get()):
+            self.pdf_hist_page.set(False)
+        self.pdf_scheme_nucs: List[str] = [str(k) for k in (_prefs.get("scheme_nucs") or [])]
+        self.pdf_scheme_chains: List[Tuple[str, str]] = [
+            (str(ck), str(cv)) for ck, cv in (_prefs.get("scheme_chains") or [])
+            if isinstance((ck, cv), (list, tuple)) and len((ck, cv)) == 2]
         self._pdf_prefs_win: Optional[tk.Frame] = None
         self._pdf_scheme_rows: List[Tuple[str, str, str]] = []  # (Label, Typ, Key)
+        # 25.12.2026 (Nutzer-Wunsch): Spektrum-Modell - JEDES geladene Spektrum
+        # (INPUT-Netto + historische) liegt als Eintrag in self._spectra mit
+        # eigener Farbe, Anzeige-Reihe, Markierungen und Kalibrierung.
+        # self.energies/nets/disp/corrected/peaks/hints/marks/fit sind die
+        # LIVE-Ansicht des AKTIVEN Spektrums; _switch_spectrum tauscht die
+        # Eintraege ein/aus. (Ersetzt die fruehere _hist_loaded-Liste und die
+        # Checkbox "Evaluate only historic data".)
+        self._spectra: Dict[str, Dict[str, object]] = {}
+        self._spectra["input"] = {
+            "label": "Net (INPUT)",
+            "color": "",              # leer = Palettenfarbe (Netto-Blau)
+            "e": list(self.energies), "ys": list(self.nets),
+            "disp_ys": list(self.disp),
+            "corrected": list(self.corrected),
+            "peaks": list(self.peaks), "hints": self.hints,
+            "marks": [], "fit": None,
+        }
+        self._active_key = "input"
+        self._hist_combo: Optional[ttk.Combobox] = None
+        self._spectrum_selector: Optional[_SpectrumSelector] = None
         # V0.26: Decay-Scheme-Schnellansicht - Dropdown-Panel + Viewer-Fenster
         self._scheme_drop: Optional[tk.Frame] = None
         self._scheme_view_wins: List[tk.Toplevel] = []
@@ -3383,19 +3600,72 @@ class InteractiveModeWindow:
         self.top.geometry("1180x660")
         self.top.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        bar = ttk.Frame(self.top)
-        bar.pack(fill="x", padx=6, pady=(6, 2))
+        # 25.12.2026 (Nutzer-Wunsch): das Menueband des interaktiven Fensters
+        # ZWEIZEIGIG - die einzeilige Leiste war zu voll, "To PDF report" war
+        # nicht mehr sichtbar. Reihe 1 (bar) = Ansicht, Reihe 2 (bar2) =
+        # Daten / Auswertung / Report. Die Breitenmessung unten misst den
+        # aeusseren Container (beide Reihen).
+        bar_outer = ttk.Frame(self.top)
+        bar_outer.pack(fill="x", padx=6, pady=(6, 2))
+        bar = ttk.Frame(bar_outer)      # Reihe 1: Ansicht
+        bar.pack(fill="x")
+        bar2 = ttk.Frame(bar_outer)     # Reihe 2: Daten / Auswertung / Report
+        bar2.pack(fill="x", pady=(2, 0))
         # 24.12. (Nutzer-Wunsch): Referenz fuer die Mindest-Fensterbreite -
         # beim ersten Oeffnen muss die ganze Leiste (inkl. "To PDF report")
         # sichtbar sein (siehe _apply_fullscreen).
-        self._toolbar = bar
-        ttk.Button(bar, text="Reset view", width=10,
+        self._toolbar = bar_outer
+        GNButton(bar, text="Reset view", width=10,
                    command=self._reset_view).pack(side="left")
-        ttk.Button(bar, text="Reset calibration", width=16,
+        GNButton(bar, text="Reset calibration", width=16,
                    command=self._reset_calibration).pack(side="left", padx=(8, 0))
         self.log_y_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(bar, text="Log y-axis", variable=self.log_y_var,
                         command=self._toggle_log_y).pack(side="left", padx=(8, 0))
+        # 25.12.2026 (Nutzer-Wunsch): "Clip negatives" kommt hier ins Menueband -
+        # vorher hing diese Wahl an der Sektion-1-Checkbox der GUI und wurde
+        # beim Interactive Mode nicht sauber beachtet (die Anzeige klemmte die
+        # Netto-Kurve zusaetzlich immer auf 0). Die Checkbox steuert jetzt DIESES
+        # Fenster: Netto aus den Rohdaten neu berechnen (negative Werte auf 0
+        # setzen oder behalten) und speichern. Sektion 1 betrifft nur noch
+        # Manual Overlay / Auto Detect.
+        ttk.Checkbutton(bar, text="Clip negatives", variable=self.clip_ib_var,
+                        command=self._toggle_clip).pack(side="left", padx=(8, 0))
+        # 25.12.2026 (Nutzer-Wunsch): "Sample + background" - blendet die
+        # Roh-Spektren (Sample + Hintergrund, ohne Subtraktion) zusaetzlich in
+        # die Vorschau ein (zwei Farben + Legende), analog zur PDF-Seite.
+        ttk.Checkbutton(bar, text="Sample + background",
+                        variable=self.show_raw_pair,
+                        command=self._toggle_show_raw_pair).pack(
+            side="left", padx=(8, 0))
+        # 25.12.2026 (Nutzer-Wunsch, Net-Spectra-History): Dropdown, um
+        # historische Netto-Spektren aus 'Net Spectra History' zusaetzlich in
+        # die Vorschau zu laden (je eigene Farbe + Legende, max. 30).
+        # "Clear hist." entfernt alle geladenen Zusatzspektren wieder.
+        self._hist_combo = ttk.Combobox(bar2, values=[], state="readonly",
+                                        width=20)
+        self._hist_combo.set("Load Historic Data")
+        self._hist_combo.bind("<<ComboboxSelected>>",
+                              self._on_historic_selected)
+        # Liste beim Oeffnen des Dropdowns frisch einlesen (Dateien können
+        # zwischen den Sessions dazugekommen sein)
+        self._hist_combo.bind("<Button-1>",
+                              lambda e: self._refresh_historic_combo())
+        self._hist_combo.bind("<FocusIn>",
+                              lambda e: self._refresh_historic_combo())
+        self._hist_combo.pack(side="left")
+        GNButton(bar2, text="Clear hist.", width=10,
+                   command=self._clear_historic).pack(side="left", padx=(4, 0))
+        # 25.12.2026 (Nutzer-Wunsch): Spektrum-Dropdown - waehlt per Farbe das
+        # geladene Spektrum, an dem gearbeitet wird (Markierungen +
+        # Kalibrierung). Alle geladenen Spektren bleiben sichtbar; nur die
+        # Markierungen des AKTIVEN Spektrums werden angezeigt und in die PDF
+        # gegeben. (Ersetzt die Checkbox "Evaluate only historic data".)
+        _pp0 = self._panel_pal()
+        self._spectrum_selector = _SpectrumSelector(
+            bar2, self._on_spectrum_selected, self._spectrum_items,
+            bg=_pp0["box"], fg=_pp0["fg"])
+        self._spectrum_selector.pack(side="left", padx=(8, 0))
         # 24.12.2026 (Nutzer-Wunsch): "Stretch"-Slider - visueller Gain NUR im
         # interaktiven Fenster. Nichtlinearer Lift: kleine Signale werden
         # sichtbar groesser, grosse bleiben oben; die Y-Achsen-Teilstriche
@@ -3448,17 +3718,17 @@ class InteractiveModeWindow:
         # ein Dropdown (Ketten + Nuklide mit Schema); die Auswahl erscheint
         # in einem eigenen viewer Fenster mit Close-Button. Rein zum Ansehen,
         # ohne Einfluss auf den PDF-Report.
-        ttk.Button(bar, text="Decay schemes",
+        GNButton(bar2, text="Decay schemes",
                    command=self._open_scheme_dropdown).pack(side="left", padx=(8, 0))
-        ttk.Button(bar, text="PDF-preferences",
+        GNButton(bar2, text="PDF-preferences",
                    command=self._open_pdf_prefs).pack(side="left", padx=(8, 0))
-        ttk.Button(bar, text="To PDF report",
+        GNButton(bar2, text="To PDF report",
                    command=self._to_pdf).pack(side="left", padx=(8, 0))
         # 24.12. (Nutzer-Wunsch): Der Hinweistext ist Dekoration und darf bei
         # schmalem Fenster als Erstes wegfallen - die Knöpfe vorher müssen
         # immer rein passen (siehe _apply_fullscreen / Mindestbreite).
         _hint_lbl = ttk.Label(
-            bar,
+            bar2,
             text="left click: mark / edit · right-drag: pan · wheel: zoom · "
                  "hover: candidates · green ring = calibration anchor",
             foreground="#777777")
@@ -3531,16 +3801,22 @@ class InteractiveModeWindow:
                     "cal": "#22c55e", "chain": "#38bdf8", "box": "#000000",
                     # faint background grid, hue of the spectrum line;
                     # "micro" = the 10x finer subdivision inside a cell
-                    "faint": "#0b3a22", "micro": "#062b17"}
+                    "faint": "#0b3a22", "micro": "#062b17",
+                    # 25.12.2026: Sample-/Hintergrund-Einblendung (Vorschau) -
+                    # violett + rose, klar unterscheidbar von Netto-Linie,
+                    # Marken (amber) und Kette (sky)
+                    "sample": "#c084fc", "rawbg": "#fb7185"}
         if bool(self.gui.dark_var.get()):
             return {"bg": "#101010", "fg": "#e8e8e8", "grid": "#3a3a3a",
                     "line": "#7dd3fc", "dim": "#6b7280", "na": "#f59e0b",
                     "cal": "#22c55e", "chain": "#38bdf8", "box": "#1d1d1d",
-                    "faint": "#1c3844", "micro": "#142b34"}
+                    "faint": "#1c3844", "micro": "#142b34",
+                    "sample": "#c084fc", "rawbg": "#fb7185"}
         return {"bg": "#ffffff", "fg": "#111111", "grid": "#cccccc",
                 "line": "#0369a1", "dim": "#9ca3af", "na": "#b45309",
                 "cal": "#15803d", "chain": "#0284c7", "box": "#f4f4f4",
-                "faint": "#d9e7f4", "micro": "#eaf3fb"}
+                "faint": "#d9e7f4", "micro": "#eaf3fb",
+                "sample": "#7c3aed", "rawbg": "#be123c"}
 
     def _panel_pal(self) -> Dict[str, str]:
         """Palette fuer die Panel-Chrome (Auswahlfenster, Mehrfach-Info).
@@ -3715,6 +3991,382 @@ class InteractiveModeWindow:
             pass
         self.redraw()
 
+    def _toggle_clip(self) -> None:
+        """25.12.2026 (Nutzer-Wunsch + Bug): die "Clip negatives"-Checkbox
+        dieses Fensters. Vorher haengte die Wahl an der Sektion-1-Checkbox der
+        GUI und wurde im Interactive Mode nicht beachtet - die Anzeige klemmte
+        die Netto-Kurve zusaetzlich immer auf 0 ("cut off immer an"). Jetzt:
+        Netto aus den ROHDATEN neu berechnen (negative Werte auf 0 setzen oder
+        behalten), die Anzeige neu zeichnen und die Wahl speichern. Sektion 1
+        steuert nur noch Manual Overlay / Auto Detect."""
+        clip = bool(self.clip_ib_var.get())
+        # Wahl fuer die naechste Session mit-speichern
+        try:
+            self.gui.interactive_clip_var.set(clip)
+            self.gui._save_settings()
+        except Exception:
+            pass
+        # 25.12.2026 (Nutzer-Bug + Spektrum-Modell): "Clip negatives" gilt
+        # fuer ALLE angezeigten Netto-Kurven: der INPUT-Eintrag (aus den
+        # Rohdaten neu gerechnet), jeder historische Eintrag (Anzeige-Reihe)
+        # und - falls aktiv - die Live-Analyse-Reihe. So greift der Button in
+        # jeder Konfiguration sichtbar.
+        engine = self.engine
+        if self._s_rows:
+            try:
+                n = (min(len(self._s_rows), len(self._b_rows))
+                     if self._b_rows else len(self._s_rows))
+                energies = [float(self._s_rows[i][0]) for i in range(n)]
+                if self._b_rows:
+                    nets = [(max(0.0, float(self._s_rows[i][1])
+                                 - float(self._b_rows[i][1])) if clip
+                             else float(self._s_rows[i][1])
+                             - float(self._b_rows[i][1])) for i in range(n)]
+                else:
+                    nets = [(max(0.0, float(self._s_rows[i][1])) if clip
+                             else float(self._s_rows[i][1])) for i in range(n)]
+                energies, nets = engine._sorted_series(energies, nets)
+                if energies:
+                    inp = self._spectra.get("input")
+                    if inp is not None:
+                        inp["e"] = energies
+                        inp["ys"] = nets
+                        inp["disp_ys"] = self._smooth_series(nets)
+                        inp["corrected"] = [
+                            engine.interactive_apply_fit(inp["fit"], e)
+                            for e in energies]
+                    if self._active_key == "input":
+                        self.energies = energies
+                        self.nets = nets
+                        self.disp = self._smooth_series(nets)
+                        try:
+                            peaks, _sigma = engine.auto_detect_peak_inventory(
+                                energies, nets,
+                                smooth_window=
+                                engine.INTERACTIVE_SMOOTH_WINDOW)
+                            self.peaks = peaks
+                            self.hints = engine.interactive_chain_hints(
+                                peaks, self.model,
+                                energies[0], energies[-1])
+                        except Exception:
+                            pass
+            except Exception:
+                self._append_log_safe(
+                    "Clip negatives: the net spectrum could not be "
+                    "recomputed.")
+        # historische Eintraege: Anzeige-Reihen mit dem clip-Flag
+        for key, ent in self._spectra.items():
+            if key == "input":
+                continue
+            base = list(ent["ys"])                  # type: ignore
+            disp_base = [max(0.0, v) for v in base] if clip else base
+            ent["disp_ys"] = self._smooth_series(disp_base)  # type: ignore
+            if key == self._active_key:
+                ys = ([max(0.0, v) for v in base] if clip
+                      else base)
+                self.nets = ys
+                self.disp = self._smooth_series(ys)
+                try:
+                    peaks, _sigma = engine.auto_detect_peak_inventory(
+                        self.energies, self.nets,
+                        smooth_window=engine.INTERACTIVE_SMOOTH_WINDOW)
+                    self.peaks = peaks
+                    self.hints = engine.interactive_chain_hints(
+                        peaks, self.model,
+                        self.energies[0], self.energies[-1])
+                except Exception:
+                    pass
+        # Markierungen + Ansichten nachziehen (recalc zeichnet neu + sync)
+        self._recalc()
+
+    def _append_log_safe(self, text: str) -> None:
+        try:
+            self.gui._append_log(text)
+        except Exception:
+            pass
+
+    def _toggle_show_raw_pair(self) -> None:
+        """25.12.2026 (Nutzer-Wunsch): Checkbox "Sample + background" - die
+        Roh-Spektren (Sample + Hintergrund, ohne Subtraktion) zusaetzlich in
+        die Vorschau ein-/ausblenden."""
+        self._refresh_raw_pair()
+        self.redraw()
+
+    def _refresh_raw_pair(self) -> None:
+        """(Re)chnet die Anzeige-Reihen fuer die Sample-/Background-Einblendung:
+        aus den Rohdaten sortiert + kalibriert + mit dem aktuellen Smooth-
+        Fenster geglaettet. Ergebnis in self._rp (None = aus / keine Rohdaten).
+        Wird beim Einschalten, bei Kalibrieraenderung (_recalc) und beim
+        Glattungswechsel (_apply_smooth) aufgerufen."""
+        self._rp = None
+        if not bool(self.show_raw_pair.get()) or not self._s_rows:
+            return
+        engine = self.engine
+        n = (min(len(self._s_rows), len(self._b_rows))
+             if self._b_rows else len(self._s_rows))
+        trip = sorted(
+            ((float(self._s_rows[i][0]), float(self._s_rows[i][1]),
+              float(self._b_rows[i][1]) if self._b_rows else 0.0)
+             for i in range(n) if math.isfinite(float(self._s_rows[i][0]))),
+            key=lambda t: t[0])
+        e = [t[0] for t in trip]
+        sc = [t[1] for t in trip]
+        bc = [t[2] for t in trip]
+        if self.fit:
+            e = [engine.interactive_apply_fit(self.fit, x) for x in e]
+        try:
+            w = int(float(self.smooth_var_ib.get()))
+        except (ValueError, tk.TclError):
+            w = 0
+        if w > 1:
+            sc = engine.smooth_counts(sc, w)
+            bc = engine.smooth_counts(bc, w)
+        self._rp = (e, sc, bc)
+
+    # --- 25.12.2026 (Nutzer-Wunsch): Net-Spectra-History -------------------
+
+    @staticmethod
+    def _hist_short_name(stem: str) -> str:
+        """Anzeigename: den Zeitstempel-Suffix (_JJJJ-MM-TT_SS-MM-SS)
+        abschneiden, damit die Legende kurz bleibt."""
+        import re as _re
+        return _re.sub(r"_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$", "", stem) \
+            or stem
+
+    def _refresh_historic_combo(self) -> None:
+        """Die Combo mit den Spektren aus 'Net Spectra History' fuellen
+        (neueste zuerst); laedt sie bei jedem Oeffnen frisch."""
+        try:
+            files = [f for f in os.listdir(HISTORY_DIR)
+                     if f.lower().endswith(".csv")]
+        except OSError:
+            files = []
+        try:
+            files.sort(key=lambda f: os.path.getmtime(
+                os.path.join(HISTORY_DIR, f)), reverse=True)
+        except OSError:
+            files.sort(reverse=True)
+        stems = [os.path.splitext(f)[0] for f in files]
+        if self._hist_combo is not None:
+            self._hist_combo["values"] = stems
+            # aktuellen Text behalten, falls er noch in der Liste steht
+            cur = self._hist_combo.get()
+            if cur not in stems:
+                self._hist_combo.set("Load Historic Data")
+
+    def _on_historic_selected(self, _event=None) -> None:
+        """Dropdown-Auswahl: das gewaehlte Spektrum zusaetzlich laden."""
+        if self._hist_combo is None:
+            return
+        stem = str(self._hist_combo.get() or "").strip()
+        if not stem or stem == "Load Historic Data":
+            return
+        self._load_historic(stem)
+        # Combo zuruecksetzen, damit dasselbe Spektrum erneut waehlbar ist
+        self._hist_combo.set("Load Historic Data")
+
+    def _smooth_series(self, ys: List[float]) -> List[float]:
+        """Eine Reihe mit dem aktuellen Smooth-Fenster des Fensters glatten
+        (25.12.2026: historische Spektren laufen mit denselben Smoothing-
+        Einstellungen wie die Netto-Kurve)."""
+        try:
+            w = int(float(self.smooth_var_ib.get()))
+        except (ValueError, tk.TclError):
+            w = 0
+        if w > 1:
+            return self.engine.smooth_counts(list(ys), w)
+        return list(ys)
+
+    def _hist_color_for(self, idx: int) -> str:
+        """Linienfarbe fuer das historische Spektrum idx - aus einem Pool,
+        der die Fixfarben (Netto/Sample/Hintergrund) meidet und die Farben
+        gleichmaessig streut (25.12.2026: nie dieselbe Farbe fuer zwei
+        Spektren). Der Pool wird pro Fenster einmal gebildet und bleibt
+        stabil."""
+        cached = getattr(self, "_hist_pool_cache", None)
+        if cached is None:
+            dark = (bool(self.gui.matrix_var.get())
+                    or bool(self.gui.dark_var.get()))
+            pal = self._colors()
+            fixed = [pal["line"], pal["sample"], pal["rawbg"]]
+            # 25.12.2026 (Nutzer-Bug): auch die Farbe meiden, die die PDF-
+            # Seite fuer das AKTUELLE Netto waehlt (plot_color("#1f77b4"); im
+            # Dark-/Matrix-Modus hellgruen). Sonst kollidiert eine History-
+            # Kurve mit der Netto-Kurve auf der PDF-Seite - z. B. zwei sich
+            # nur leicht unterscheidende Gruentoene.
+            try:
+                if dark:
+                    pdf_base = self.engine.PLOT_DARK_COLORS.get(
+                        "#1f77b4", "#1f77b4")
+                else:
+                    pdf_base = "#1f77b4"
+                if pdf_base and pdf_base not in fixed:
+                    fixed.append(pdf_base)
+            except Exception:
+                pass
+            self._hist_pool_cache = self.engine.overlay_color_pool(
+                MAX_OVERLAY_SPECTRA, fixed, bright=dark)
+            cached = self._hist_pool_cache
+        return cached[idx % len(cached)]
+
+    def _panel_y(self) -> int:
+        """y-Position fuer die ueber dem Canvas platzierten Panels
+        (Auswahlfenster, PDF-preferences) - unter dem seit 25.12. zweizeiligen
+        Menueband."""
+        try:
+            h = int(self._toolbar.winfo_height())
+        except (tk.TclError, AttributeError):
+            h = 36
+        return max(42, h + 6)
+
+    def _load_historic(self, stem: str) -> None:
+        """Load one historic spectrum as its own spectrum entry (own colour,
+        own marks, own calibration). Duplicates are ignored; above
+        MAX_OVERLAY_SPECTRA the load is refused. 25.12.2026: the curve
+        follows the window's Smooth setting and never reuses a fixed
+        spectrum colour."""
+        path = os.path.join(HISTORY_DIR, stem + ".csv")
+        if not os.path.isfile(path):
+            self._append_log_safe(
+                f"Load Historic Data: '{stem}' not found.")
+            return
+        real = os.path.realpath(path)
+        if real in self._spectra:
+            self.gui.status_var.set(
+                f"'{self._hist_short_name(stem)}' is already loaded.")
+            return
+        n_hist = sum(1 for k in self._spectra if k != "input")
+        if n_hist >= MAX_OVERLAY_SPECTRA:
+            messagebox.showwarning(
+                "Maximum reached",
+                f"At most {MAX_OVERLAY_SPECTRA} historic spectra can be "
+                "shown on top of each other.\n"
+                "Please press 'Clear hist.' first.")
+            return
+        try:
+            rows = self.engine.load_two_columns(path, 0)
+        except Exception as exc:
+            self._append_log_safe(
+                f"Load Historic Data: '{stem}' not readable: {exc}")
+            return
+        if not rows:
+            self._append_log_safe(
+                f"Load Historic Data: '{stem}' holds no data.")
+            return
+        # nach Energie sortieren (Dateien sind meist schon sortiert)
+        trip = sorted(((float(r[0]), float(r[1])) for r in rows
+                       if math.isfinite(float(r[0]))), key=lambda t: t[0])
+        e = [t[0] for t in trip]
+        ys = [t[1] for t in trip]
+        # Peak-Inventar fuer Hover etc., sobald das Spektrum aktiv wird:
+        peaks: List[Dict[str, float]] = []
+        hints: object = []
+        try:
+            peaks, _sigma = self.engine.auto_detect_peak_inventory(
+                e, ys, smooth_window=self.engine.INTERACTIVE_SMOOTH_WINDOW)
+            hints = self.engine.interactive_chain_hints(
+                peaks, self.model, e[0], e[-1])
+        except Exception:
+            pass
+        self._spectra[real] = {
+            "label": self._hist_short_name(stem),
+            "path": path,
+            "realpath": real,
+            "color": self._hist_color_for(n_hist),
+            "e": e, "ys": ys,
+            "disp_ys": self._smooth_series(ys),
+            "corrected": list(e),
+            "peaks": peaks, "hints": hints,
+            "marks": [], "fit": None,
+        }
+        if self._spectrum_selector is not None:
+            self._spectrum_selector.refresh()
+        self.gui.status_var.set(
+            f"'{self._hist_short_name(stem)}' loaded "
+            f"({n_hist + 1}/{MAX_OVERLAY_SPECTRA}).")
+        self.redraw()
+
+    def _clear_historic(self) -> None:
+        """Remove all loaded historic spectra."""
+        self._sync_active()
+        for key in [k for k in self._spectra if k != "input"]:
+            del self._spectra[key]
+        self.gui.status_var.set("Historic spectra cleared.")
+        # war das aktive Spektrum weg -> zurueck zum INPUT-Spektrum
+        if self._active_key != "input":
+            self._active_key = "input"
+            ent = self._spectra["input"]
+            self.energies = list(ent["e"])            # type: ignore
+            self.nets = list(ent["ys"])               # type: ignore
+            self.disp = list(ent["disp_ys"])          # type: ignore
+            self.corrected = list(ent["corrected"])   # type: ignore
+            self.peaks = list(ent["peaks"])           # type: ignore
+            self.hints = ent["hints"]                 # type: ignore
+            self.marks = list(ent["marks"])           # type: ignore
+            self.fit = ent["fit"]                     # type: ignore
+            self._sync_active()
+        if self._spectrum_selector is not None:
+            self._spectrum_selector.refresh()
+        self.redraw()
+
+    # --- 25.12.2026 (Nutzer-Wunsch): Spektrum-Dropdown / aktives Spektrum --
+
+    def _spectrum_items(self) -> List[Tuple[str, str, str, bool]]:
+        """Dropdown-Inhalt: (key, Label, Farbe, aktiv) je geladenem Spektrum -
+        INPUT zuerst, dann die historischen in Lader-Reihenfolge."""
+        pal = self._colors()
+        items: List[Tuple[str, str, str, bool]] = []
+        for key, ent in self._spectra.items():
+            col = str(ent.get("color") or "") or pal["line"]
+            items.append((key, str(ent.get("label")), col,
+                          key == self._active_key))
+        return items
+
+    def _on_spectrum_selected(self, key: str) -> None:
+        """Dropdown-Auswahl: das aktive Spektrum wechseln."""
+        self._switch_spectrum(str(key))
+
+    def _sync_active(self) -> None:
+        """Die Live-Felder in den Eintrag des aktiven Spektrums zurueck-
+        schreiben (Markierungen, Kalibrierung, Anzeige-Reihen)."""
+        spectra = getattr(self, "_spectra", None)
+        if not spectra:
+            return
+        ent = spectra.get(self._active_key)
+        if ent is None:
+            return
+        ent["e"] = list(self.energies)
+        ent["ys"] = list(self.nets)
+        ent["disp_ys"] = list(self.disp)
+        ent["corrected"] = list(self.corrected)
+        ent["peaks"] = list(self.peaks)
+        ent["hints"] = self.hints
+        ent["marks"] = list(self.marks)
+        ent["fit"] = self.fit
+
+    def _switch_spectrum(self, key: str) -> None:
+        """Das Spektrum `key` zum aktiven Spektrum machen: die Live-Felder in
+        den alten Eintrag schreiben, den neuen Eintrag in die Live-Felder
+        laden. Nur die Markierungen des aktiven Spektrums sind sichtbar/
+        werden in die PDF gegeben; alle bleiben als Kurven sichtbar."""
+        ent = self._spectra.get(key)
+        if ent is None or key == self._active_key:
+            return
+        self._sync_active()
+        self._active_key = key
+        self.energies = list(ent["e"])            # type: ignore
+        self.nets = list(ent["ys"])               # type: ignore
+        self.disp = list(ent["disp_ys"])          # type: ignore
+        self.corrected = list(ent["corrected"])   # type: ignore
+        self.peaks = list(ent["peaks"])           # type: ignore
+        self.hints = ent["hints"]                 # type: ignore
+        self.marks = list(ent["marks"])           # type: ignore
+        self.fit = ent["fit"]                     # type: ignore
+        if self._spectrum_selector is not None:
+            self._spectrum_selector.refresh()
+        self.gui.status_var.set(f"Working on: {ent.get('label')}")
+        self._recalc()
+
     def _apply_smooth(self) -> None:
         """Re-smooth the DISPLAYED curve (same choices as section 4). Marks
         and stats keep the raw net numbers; the peak inventory stays on its
@@ -3724,6 +4376,22 @@ class InteractiveModeWindow:
         except ValueError:
             w = 0
         self.disp = self.engine.smooth_counts(self.nets, w)
+        # 25.12.2026: laeuft die Sample-/Background-Einblendung, auch diese
+        # mit dem neuen Fenster glatten (Angleichung an die Netto-Ansicht)
+        if bool(self.show_raw_pair.get()):
+            self._refresh_raw_pair()
+        # 25.12.2026 (Nutzer-Wunsch + Spektrum-Modell): ALLE Spektrum-
+        # Eintraege mit dem neuen Fenster glatten (derselbe Lauf wie die
+        # Netto-Kurve). Der INPUT-Eintrag nutzt seine (clip-behafteten) ys,
+        # die historischen Eintraege ihre rohen ys mit dem clip-Flag.
+        _clip = bool(self.clip_ib_var.get())
+        for _key, _ent in self._spectra.items():
+            if _key == "input":
+                _ent["disp_ys"] = self._smooth_series(list(_ent["ys"]))
+            else:
+                _base = list(_ent["ys"])
+                _db = [max(0.0, v) for v in _base] if _clip else _base
+                _ent["disp_ys"] = self._smooth_series(_db)
         self.redraw()
 
     def _apply_fullscreen(self) -> None:
@@ -3811,9 +4479,49 @@ class InteractiveModeWindow:
     def _y_bounds(self) -> Tuple[float, float]:
         lo, hi = self.x0, self.x1
         top = 1.0
+        # 25.12.2026 (Bug-Fix): auch das MINIMUM beachten - bei abgeschalteter
+        # "Clip negatives"-Checkbox sind negative Netto-Werte erlaubt und
+       # muessen unter die Null in den Blickbereich (vorher: Untergrenze hart
+        # 0.0, Negative liefen ausserhalb der Achse).
+        bot = 0.0
         for e, v in zip(self.corrected, self.disp):
-            if lo <= e <= hi and v > top:
-                top = v
+            if lo <= e <= hi:
+                if v > top:
+                    top = v
+                if v < bot:
+                    bot = v
+        # 25.12.2026: laeuft die Sample-/Background-Einblendung, auch deren
+        # Werte in den Bereich einbeziehen (sonst liefen sie ausserhalb).
+        # Im Modus "Evaluate only historic data" wird INPUT ignoriert - dann
+        # wird die Einblendung nicht gezeichnet und muss auch nicht mit zaehlen.
+        if self._rp:
+            re_, rs_, rb_ = self._rp
+            for e, v in zip(re_, rs_):
+                if lo <= e <= hi and v > top:
+                    top = v
+            for e, v in zip(re_, rb_):
+                if lo <= e <= hi and v > top:
+                    top = v
+        # 25.12.2026 (Spektrum-Modell): auch die NICHT-aktiven Spektrum-
+        # Eintraege in den Bereich einbeziehen (Max UND Min - ihre Netto-
+        # Werte koennen negativ sein, wenn damals clip aus war); gezeichnet
+        # wird die geglaettete Ansicht (disp_ys) auf JEWEILS eigener
+        # kalibrierter Achse, dezimiert wie die Zeichnung. Das aktive
+        # Spektrum steht schon oben in der Schleife (corrected/disp).
+        for _key, _ent in self._spectra.items():
+            if _key == self._active_key:
+                continue
+            he = _ent["e"]                    # type: ignore
+            hy = _ent["disp_ys"]              # type: ignore
+            hstride = max(1, len(he) // 1500)
+            for i in range(0, len(he), hstride):
+                e = self.engine.interactive_apply_fit(_ent["fit"], he[i])
+                v = hy[i]
+                if lo <= e <= hi:
+                    if v > top:
+                        top = v
+                    if v < bot:
+                        bot = v
         self._ytop = top
         if self.manual_y:
             return self.y0, self.y1
@@ -3823,7 +4531,14 @@ class InteractiveModeWindow:
             # so the curve nearly touched the plot top - an additive buffer
             # in view space instead (>= 0.35, ~12 % of the value)
             hi = max(1.0, self._ysym(top))
-            return 0.0, hi + max(0.35, 0.12 * hi)
+            # im Log-Modus traegt symlog auch negative Werte; liegt eine
+            # Untergrenze unter Null, reicht die Ansicht bis dorthin (sonst
+            # liefen Negative ausserhalb der Achse).
+            lo_view = self._ysym(bot) if bot < 0.0 else 0.0
+            return lo_view, hi + max(0.35, 0.12 * hi)
+        if bot < 0.0:
+            # lineare Ansicht mit negativen Werten: Untergrenze mit Margin
+            return bot * 1.08, top * 1.08
         return 0.0, top * 1.08
 
     def _fmt_y(self, v: float) -> str:
@@ -3855,6 +4570,15 @@ class InteractiveModeWindow:
                 m["fwhm"], m["roi"] = float(st[1]), float(st[2])
             else:
                 m["fwhm"], m["roi"] = 0.0, 0.0
+        # 25.12.2026: laeuft die Sample-/Background-Einblendung, die Rohreihen
+        # auf die neue Kalibrierung umrechnen (sonst sitzt sie auf der alten
+        # Achse)
+        if bool(self.show_raw_pair.get()):
+            self._refresh_raw_pair()
+        # 25.12.2026 (Spektrum-Modell): die Live-Felder in den Eintrag des
+        # aktiven Spektrums zurueckspiegeln (Markierungen/Kalibrierung/
+        # Anzeige-Reihen bleiben so auch nach dem Wechsel erhalten)
+        self._sync_active()
         self.redraw()
 
     def _next_na(self) -> str:
@@ -3938,6 +4662,24 @@ class InteractiveModeWindow:
                 c.create_text(ml - 6, py, text=self._fmt_y(v), fill=pal["fg"],
                               font=("Helvetica", 8), anchor="e")
             k += 1
+        # 25.12.2026 (Bug-Fix): werden negative Werte gezeigt (Clip negatives
+        # aus), laeuft dieselbe Teilstrich-Leiter auch unter die Null - sonst
+        # haette der Negativ-Bereich keine Skala. Bei Clip AN (y0=0) bleibt
+        # die Schleife sofort leer (tv < y0 bei den ersten Schritten).
+        k = 1
+        while True:
+            v = -k * micro_y
+            tv = self._yview(v)
+            if tv < y0 or -v > self._ytop * 10.0:
+                break
+            py = Y(v)
+            if k % 10:
+                c.create_line(ml, py, W - mr, py, fill=pal["micro"])
+            else:
+                c.create_line(ml, py, W - mr, py, fill=pal["faint"])
+                c.create_text(ml - 6, py, text=self._fmt_y(v), fill=pal["fg"],
+                              font=("Helvetica", 8), anchor="e")
+            k += 1
         c.create_text(ml - 6, Y(0.0), text="0", fill=pal["fg"],
                       font=("Helvetica", 8), anchor="e")
         step_x = self._nice_step(sx / 7.0)
@@ -3962,17 +4704,86 @@ class InteractiveModeWindow:
         c.create_text(W // 2, H - 10, text="Energy [keV]", fill=pal["fg"],
                       font=("Helvetica", 9))
 
-        # the net spectrum (census-smoothed), decimated to the view
-        n = len(self.corrected)
-        stride = max(1, n // 1500)
-        pts: List[float] = []
-        for i in range(0, n, stride):
-            e = self.corrected[i]
-            if e < x0 or e > x1:
-                continue
-            pts.extend((X(e), Y(max(0.0, self.disp[i]))))
-        if len(pts) >= 4:
-            c.create_line(*pts, fill=pal["line"])
+        # 25.12.2026 (Nutzer-Wunsch): Sample-/Hintergrund-Einblendung - die
+        # Roh-Spektren (ohne Subtraktion, zwei Farben) UNTER der Netto-Kurve.
+        # Wird vor der Netto-Kurve gezeichnet, damit diese oben liegt.
+        # 25.12.2026: im Modus "Evaluate only historic data" wird INPUT
+        # ignoriert - dann entfaellt die Einblendung (und die Netto-Kurve).
+        if self._rp:
+            re_, rs_, rb_ = self._rp
+            rp_stride = max(1, len(re_) // 1500)
+            for series, col in ((rs_, pal["sample"]), (rb_, pal["rawbg"])):
+                rpts: List[float] = []
+                for i in range(0, len(re_), rp_stride):
+                    e = re_[i]
+                    if e < x0 or e > x1:
+                        continue
+                    rpts.extend((X(e), Y(series[i])))
+                if len(rpts) >= 4:
+                    c.create_line(*rpts, fill=col, width=1)
+
+        # 25.12.2026 (Spektrum-Modell): ALLE geladenen Spektren als Kurven in
+        # ihrer eigenen Farbe zeichnen - jedes auf seiner eigenen
+        # kalibrierten Achse, geglaettet wie disp_ys. Das aktive Spektrum
+        # nutzt die Live-Reihen (corrected/disp), die uebrigen ihre Entries.
+        # (Bug-Fix alt: kein max(0.0, ...) mehr - der wahre Wert wird
+        # gezeichnet; bei aktiver Clip-Checkbox sind die Daten >= 0.)
+        for _key, _ent in self._spectra.items():
+            if _key == self._active_key:
+                _ce, _cd = self.corrected, self.disp
+            else:
+                _ce = _ent["corrected"]          # type: ignore
+                _cd = _ent["disp_ys"]            # type: ignore
+            _col = str(_ent.get("color") or "") or pal["line"]
+            n = len(_ce)
+            stride = max(1, n // 1500)
+            pts: List[float] = []
+            for i in range(0, n, stride):
+                e = _ce[i]
+                if e < x0 or e > x1:
+                    continue
+                pts.extend((X(e), Y(_cd[i])))
+            if len(pts) >= 4:
+                c.create_line(*pts, fill=_col, width=1)
+
+        # 25.12.2026: kleine Legende oben rechts (je eine Zeile pro Eintrag):
+        # alle geladenen Spektren (Farbe + Name, das aktive mit "*"), dazu
+        # Sample/Background falls eingeblendet.
+        # Bug-Fix (Nutzer): zuerst die Linie, dann SCHMALSPALTIG ABSEITIG die
+        # Schrift (anchor="w") - vorher stand der Text mit anchor="e" ueber
+        # der Linie und war unlesbar.
+        # Achtung: lokale Variable NICHT x0 nennen - x0 ist die linke
+        # Blickkante und wird weiter unten noch gebraucht!
+        # 25.12.2026 (Nutzer-Wunsch): der Kalibrierungs-Name ("interactive:
+        # linear (gain + offset)") bekommt eine EIGENE Zeile oben rechts; die
+        # Spektrum-Legende folgt als eine Einheit darunter (je eine Zeile pro
+        # Eintrag). Vorher ueberlagerte sich der Name mit der Legende.
+        cal_y = mt + 10
+        if self.fit:
+            c.create_text(W - mr - 8, cal_y, text=str(self.fit.get("model")),
+                          anchor="e", fill=pal["fg"], font=("Helvetica", 8))
+            cal_y += 13
+        if self._rp or len(self._spectra) > 1:
+            leg_entries: List[Tuple[str, str]] = []
+            for _key, _ent in self._spectra.items():
+                _col = str(_ent.get("color") or "") or pal["line"]
+                _t = str(_ent.get("label"))
+                if _key == self._active_key:
+                    _t += " *"
+                if len(_t) > 26:
+                    _t = _t[:25] + "…"
+                leg_entries.append((_col, _t))
+            if self._rp:
+                leg_entries.append((pal["sample"], "Sample"))
+                leg_entries.append((pal["rawbg"], "Background"))
+            leg_x = W - mr - 12          # rechtes Ende des Legende-Blocks
+            lx0 = leg_x - 150            # Linie + Luecke + Text
+            ly = cal_y                   # unter der Kalibrierungs-Zeile
+            for col, txt in leg_entries:
+                c.create_line(lx0, ly, lx0 + 16, ly, fill=col, width=2)
+                c.create_text(lx0 + 22, ly, text=txt, fill=col, anchor="w",
+                              font=("Helvetica", 8))
+                ly += 13
 
         # chain matches of the hovered signal (temporary marks)
         for px_e, nid in self.temp_chain:
@@ -4035,9 +4846,8 @@ class InteractiveModeWindow:
                       anchor="w", fill=pal["cal"], font=("Helvetica", 8))
         c.create_text(ml + 240, mt + 10, text="blue tick = chain match (hover)",
                       anchor="w", fill=pal["chain"], font=("Helvetica", 8))
-        if self.fit:
-            c.create_text(W - mr - 8, mt + 10, text=str(self.fit.get("model")),
-                          anchor="e", fill=pal["fg"], font=("Helvetica", 8))
+        # 25.12.2026: der Kalibrierungs-Name wird jetzt oben rechts in der
+        # Legende-Einheit gezeichnet (eigene Zeile) - nicht mehr hier.
         self._draw_cross()
         # flush the canvas right away - on some Windows/Tk setups the new
         # items would otherwise only appear on the next event (mouse motion)
@@ -4792,9 +5602,9 @@ class InteractiveModeWindow:
             except tk.TclError:
                 pass
 
-        ttk.Button(row, text="Copy", command=copy_clip).pack(side="left", padx=(0, 6))
-        ttk.Button(row, text="Done", command=done).pack(side="left", padx=(0, 6))
-        ttk.Button(row, text="Delete", command=delete).pack(side="left")
+        GNButton(row, text="Copy", command=copy_clip).pack(side="left", padx=(0, 6))
+        GNButton(row, text="Done", command=done).pack(side="left", padx=(0, 6))
+        GNButton(row, text="Delete", command=delete).pack(side="left")
         ox, oy = self.top.winfo_rootx(), self.top.winfo_rooty()
         px = int((rect[0] + rect[2]) / 2 - ox)
         py = int((rect[1] + rect[3]) / 2 - oy)
@@ -4950,7 +5760,7 @@ class InteractiveModeWindow:
             self._recalc()
             mark_lbl.configure(text=f"{n} of {len(lines)} lines marked")
 
-        ttk.Button(mark_row, text="Mark all nuclide line positions",
+        GNButton(mark_row, text="Mark all nuclide line positions",
                    command=mark_all_lines).pack(side="left")
         mark_lbl.pack(side="left", padx=(6, 0))
 
@@ -5048,7 +5858,7 @@ class InteractiveModeWindow:
             for le, amp in self.engine.interactive_nuclide_lines(key)[:8]:
                 tname = xnm if (xnm and any(abs(float(le) - float(x)) <= 1.0
                                             for x in xr)) else ""
-                ttk.Button(
+                GNButton(
                     cand_frame,
                     text=((f"{tname}  " if tname else "")
                           + f"{le:.1f} keV  (rel {amp:.2f})"),
@@ -5061,7 +5871,7 @@ class InteractiveModeWindow:
                  font=("Helvetica", 9)).pack(side="left")
         ov_entry = ttk.Entry(ov_row, width=12)
         ov_entry.pack(side="left", padx=(4, 0))
-        ttk.Button(ov_row, text="show lines", width=10,
+        GNButton(ov_row, text="show lines", width=10,
                    command=show_override).pack(side="left", padx=(4, 0))
 
         # two rows of three buttons (the old single row of six stretched the
@@ -5071,14 +5881,14 @@ class InteractiveModeWindow:
         # no forced button widths: they size to their text, the panel stays
         # as narrow as the longest row needs (the fixed 22-char columns of
         # the first attempt made it as wide as before)
-        cal_btn = ttk.Button(btn_row, text="calibrate", state="disabled")
+        cal_btn = GNButton(btn_row, text="calibrate", state="disabled")
         cal_btn.pack(side="left")
         # V0.23 chain auto-mode: only enabled once a chain member was picked
-        chain_btn = ttk.Button(btn_row, text="chain auto + calibrate",
+        chain_btn = GNButton(btn_row, text="chain auto + calibrate",
                                state="disabled")
         chain_btn.pack(side="left", padx=(6, 0))
         # V0.23: the same assignment as pure annotations - no calibration
-        chain_nc_btn = ttk.Button(btn_row, text="chain auto (no calib)",
+        chain_nc_btn = GNButton(btn_row, text="chain auto (no calib)",
                                   state="disabled")
         chain_nc_btn.pack(side="left", padx=(6, 0))
         btn_row2 = ttk.Frame(box)
@@ -5100,7 +5910,7 @@ class InteractiveModeWindow:
         cal_btn.configure(command=do_calibrate)
         chain_btn.configure(command=do_chain_auto)
         chain_nc_btn.configure(command=do_chain_auto_nocal)
-        ttk.Button(btn_row2, text="keep NA / no selection",
+        GNButton(btn_row2, text="keep NA / no selection",
                    command=close_panel).pack(side="left")
         # the candidate list is ALWAYS shown - also when editing an existing
         # mark, so a new nuclide can be re-assigned right away (the old code
@@ -5119,9 +5929,9 @@ class InteractiveModeWindow:
             self._refit_from_anchors()
             close_panel()
 
-        ttk.Button(btn_row2, text="delete mark",
+        GNButton(btn_row2, text="delete mark",
                    command=do_delete).pack(side="left", padx=(6, 0))
-        ttk.Button(btn_row2, text="Done",
+        GNButton(btn_row2, text="Done",
                    command=close_panel).pack(side="left", padx=(6, 0))
         refresh_head()
         box.update_idletasks()
@@ -5274,9 +6084,9 @@ class InteractiveModeWindow:
                 pass
             self._scheme_drop = None
 
-        ttk.Button(box, text="Close", width=8, command=_close).pack(
+        GNButton(box, text="Close", width=8, command=_close).pack(
             anchor="e", padx=8, pady=(0, 6))
-        box.place(x=12, y=42)   # unter der Top-Leiste (wie PDF-preferences)
+        box.place(x=12, y=self._panel_y())   # unter dem Top-Leiste (wie PDF-prefs)
         box.lift()
 
     def _show_scheme_window(self, kind: str, key: str, label: str) -> None:
@@ -5349,7 +6159,7 @@ class InteractiveModeWindow:
             head_txt += "  ·  gold = identified in this spectrum"
         ttk.Label(head, text=head_txt,
                   font=("Helvetica", 10, "bold")).pack(side="left")
-        ttk.Button(head, text="Close", width=8,
+        GNButton(head, text="Close", width=8,
                    command=lambda t=top: t.destroy()).pack(side="right")
         try:
             img = Image.open(png)
@@ -5429,9 +6239,10 @@ class InteractiveModeWindow:
             if hi > lo:
                 self.pdf_ranges.append((lo, hi))
                 _refresh_ranges()
+                self._persist_pdf_prefs()
 
         rent.bind("<Return>", _add_range)
-        ttk.Button(nrow, text="Add", width=6, command=_add_range).pack(side="left")
+        GNButton(nrow, text="Add", width=6, command=_add_range).pack(side="left")
 
         def _del_range() -> None:
             sel = rlb.curselection()
@@ -5441,22 +6252,48 @@ class InteractiveModeWindow:
             if 0 <= idx < len(self.pdf_ranges):
                 self.pdf_ranges.pop(idx)
                 _refresh_ranges()
+                self._persist_pdf_prefs()
 
-        ttk.Button(nrow, text="Remove", width=7,
+        GNButton(nrow, text="Remove", width=7,
                    command=_del_range).pack(side="left", padx=(4, 0))
 
         def _default_ranges() -> None:
             self.pdf_ranges[:] = list(DEFAULT_RANGES)
             _refresh_ranges()
+            self._persist_pdf_prefs()
 
-        ttk.Button(win, text="Default ranges",
+        GNButton(win, text="Default ranges",
                    command=_default_ranges).pack(anchor="w", padx=8, pady=(0, 2))
 
         # --- zusaetzliche Log-Ansichten (wie einst Sektion 5) ---
         ttk.Checkbutton(
             win,
             text="Log-scale views (extra pages, full range and every range above)",
-            variable=self.pdf_log_view).pack(anchor="w", padx=8, pady=(4, 0))
+            variable=self.pdf_log_view,
+            command=self._persist_pdf_prefs).pack(anchor="w", padx=8,
+                                                  pady=(4, 0))
+
+        # 25.12.2026 (Nutzer-Wunsch): zusaetzliche Seite mit Sample- UND
+        # Hintergrund-Spektrum OHNE Subtraktion - zwei Farben, annotiert.
+        # (ttk.Checkbutton kann nicht umbrechen - Text kurz halten wie bei
+        # der Log-scale-Checkbox ueber.)
+        ttk.Checkbutton(
+            win,
+            text="Sample + background on all pages (raw spectra, "
+                 "no subtraction)",
+            variable=self.pdf_raw_pair,
+            command=self._on_overlay_raw_toggle).pack(anchor="w", padx=8,
+                                                      pady=(4, 0))
+
+        # 25.12.2026 (Nutzer-Wunsch, Net-Spectra-History): die per Dropdown
+        # geladenen historischen Spektren mit in die PDF-Ausgabe geben - als
+        # zusaetzliche Kurven auf ALLEN Spektrum-Seiten (je eigene Farbe).
+        ttk.Checkbutton(
+            win,
+            text="Include loaded historic spectra on all pages",
+            variable=self.pdf_hist_page,
+            command=self._on_overlay_hist_toggle).pack(anchor="w", padx=8,
+                                                       pady=(4, 0))
 
         # --- Zerfallsschemata (einzige Quelle; keine automatische Auswahl) ---
         tk.Label(win,
@@ -5527,6 +6364,7 @@ class InteractiveModeWindow:
                     return
                 self.pdf_scheme_nucs.append(key)
             _refresh_schemes()
+            self._persist_pdf_prefs()
 
         def _del_scheme() -> None:
             sel = slb.curselection()
@@ -5543,28 +6381,69 @@ class InteractiveModeWindow:
             else:
                 self.pdf_scheme_nucs = [k for k in self.pdf_scheme_nucs if k != key]
             _refresh_schemes()
+            self._persist_pdf_prefs()
 
         xrow = ttk.Frame(win)
         xrow.pack(fill="x", padx=8, pady=(0, 2))
-        ttk.Button(xrow, text="Add", width=6,
+        GNButton(xrow, text="Add", width=6,
                    command=_add_scheme).pack(side="left")
-        ttk.Button(xrow, text="Remove", width=7,
+        GNButton(xrow, text="Remove", width=7,
                    command=_del_scheme).pack(side="left", padx=(4, 0))
 
-        ttk.Button(win, text="Done",
+        GNButton(win, text="Done",
                    command=self._close_pdf_prefs).pack(anchor="e", padx=8, pady=(4, 6))
 
-        win.place(x=12, y=42)   # unter der Top-Leiste, linksbuendig
+        win.place(x=12, y=self._panel_y())   # unter dem Top-Leiste, linksbuendig
         win.lift()
         win.update_idletasks()
 
     def _close_pdf_prefs(self) -> None:
+        # 25.12.2026: beim Zumachen des Panels die Einstellungen sichern
+        self._persist_pdf_prefs()
         if self._pdf_prefs_win is not None:
             try:
                 self._pdf_prefs_win.destroy()
             except tk.TclError:
                 pass
             self._pdf_prefs_win = None
+
+    def _pdf_prefs_dict(self) -> Dict[str, object]:
+        """25.12.2026 (Nutzer-Wunsch): die PDF-Preferences dieses Fensters
+        als Dict fuer gui_settings.json ("pdf_prefs") - die naechste Session
+        erbt Ranges, Log-Ansichten, Schemata, Sample/Background- und
+        History-Seite."""
+        return {
+            "ranges": [[float(r[0]), float(r[1])] for r in self.pdf_ranges],
+            "log_view": bool(self.pdf_log_view.get()),
+            "scheme_nucs": list(self.pdf_scheme_nucs),
+            "scheme_chains": [[str(ck), str(cv)]
+                              for ck, cv in self.pdf_scheme_chains],
+            "raw_pair": bool(self.pdf_raw_pair.get()),
+            "hist_page": bool(self.pdf_hist_page.get()),
+        }
+
+    def _persist_pdf_prefs(self) -> None:
+        """Die PDF-Preferences sofort in gui_settings.json schreiben (bei
+        jeder Aenderung im Panel + beim Schliessen des Fensters)."""
+        try:
+            self.gui._save_settings()
+        except Exception:
+            pass
+
+    def _on_overlay_raw_toggle(self) -> None:
+        """25.12.2026 (Nutzer-Wunsch): die beiden Ueberlagerungs-Optionen in
+        den PDF-preferences SCHLIESSEN SICH AUS - wird "Sample + background"
+        eingeschaltet, fallt "Include loaded historic spectra" raus (und
+        umgekehrt); beides zusammen ist nicht moeglich."""
+        if bool(self.pdf_raw_pair.get()):
+            self.pdf_hist_page.set(False)
+        self._persist_pdf_prefs()
+
+    def _on_overlay_hist_toggle(self) -> None:
+        """Gegenstueck zu _on_overlay_raw_toggle (siehe dort)."""
+        if bool(self.pdf_hist_page.get()):
+            self.pdf_raw_pair.set(False)
+        self._persist_pdf_prefs()
 
     def _pdf_spec(self) -> Dict[str, object]:
         """Report-Spec dieses Fensters (22.12. refaktoriert: ohne Engine-
@@ -5576,14 +6455,68 @@ class InteractiveModeWindow:
             smooth_w = 0 if smooth.strip().lower() in ("", "none") else int(float(smooth))
         except ValueError:
             smooth_w = 0
+        # 25.12.2026 (Spektrum-Modell): der Report wertet das AKTIVE Spektrum
+        # aus. Bei INPUT: sample/background-Dateien wie gewohnt. Bei einem
+        # historischen Spektrum: temporaere CSV seiner Reihen + Null-
+        # Hintergrund; clip aus, damit die gespeicherten Werte (auch negative)
+        # unveraendert in den Report gehen.
+        spec_sample = self.sample
+        spec_background = self.background
+        spec_clip = bool(self.clip_ib_var.get())
+        if self._active_key != "input":
+            import tempfile
+            h = self._spectra[self._active_key]
+            tmp = os.path.join(tempfile.gettempdir(),
+                               "gamma_ninja_active_spec.csv")
+            ztmp = os.path.join(tempfile.gettempdir(),
+                                "gamma_ninja_active_spec_zero.csv")
+            try:
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write("energy,net_counts\n")
+                    for e, v in zip(h["e"], h["ys"]):   # type: ignore
+                        fh.write(f"{e:.4f},{v:.4f}\n")
+                with open(ztmp, "w", encoding="utf-8") as fh:
+                    fh.write("energy,net_counts\n")
+                    for e in h["e"]:                   # type: ignore
+                        fh.write(f"{e:.4f},0\n")
+                spec_sample = tmp
+                spec_background = ztmp
+                spec_clip = False
+            except OSError:
+                pass
         return {
-            "sample": self.sample,
-            "background": self.background,
+            "sample": spec_sample,
+            "background": spec_background,
             "scale": 1.0,
             "smooth": smooth_w,
-            "clip": bool(self.gui.clip_neg_var.get()),
+            # 25.12.2026 (Bug-Fix): die Clip-Wahl kommt aus der EIGENEN
+            # Checkbox dieses Fensters ("Clip negatives" im Menueband) - nicht
+            # mehr aus der Sektion-1-Checkbox der GUI.
+            "clip": spec_clip,
             # 22.12. (Nutzer-Wunsch): eigene PDF-Einstellungen dieses Fensters
             "log_plot": bool(self.pdf_log_view.get()),
+            # 25.12.2026 (Nutzer-Wunsch): die Ueberlagerungen kommen auf ALLEN
+            # Spektrum-Seiten vor (Hauptseite, Ranges, Log-Views) - die
+            # frueheren Extra-Seiten dafuer gibt es nicht mehr:
+            # Rohspektren (Sample+Background) ohne Subtraktion und/oder die
+            # geladenen historischen Spektren, je als zusaetzliche Kurven.
+            "overlay_raw": bool(self.pdf_raw_pair.get()),
+            "overlay_hist": bool(self.pdf_hist_page.get()),
+            # nur Referenzen (die Engine laedt die Pfade selbst), damit der
+            # Spec klein bleibt; die Linienfarben kommen aus der Vorschau mit
+            # (PDF == Vorschau). 25.12.2026 (Nutzer-Wunsch): zusaetzlich die
+            # JEWEILS eigene Kalibrierung des Spektrums (fit) mitgeben - die
+            # Engine legt jede Ueberlagerungskurve auf ihre eigene Achse,
+            # soweit im interaktiven Fenster kalibriert ("soweit durch-
+            # gefuehrt"; ohne Kalibrierung = Roh-Achse). Die Annotation
+            # (Marken) bleibt beim letzten aktiven Spektrum.
+            "raw_fit": (self._spectra.get("input") or {}).get("fit"),
+            "hist_spectra": [{"path": str(_ent.get("path")),
+                              "name": str(_ent.get("label")),
+                              "color": str(_ent.get("color") or ""),
+                              "fit": _ent.get("fit")}
+                             for _k, _ent in self._spectra.items()
+                             if _k != "input" and _ent.get("path")],
             "ranges": [[float(r[0]), float(r[1])] for r in self.pdf_ranges],
             "scheme_nuclides": list(self.pdf_scheme_nucs),
             "scheme_chains": [[str(ck), str(cv)]
@@ -5599,7 +6532,52 @@ class InteractiveModeWindow:
                       for m in self.marks],
         }
 
+    def _save_history_entry(self) -> None:
+        """25.12.2026 (Nutzer-Wunsch, Net-Spectra-History): beim 'To PDF
+        report' fragt das Fenster, wie der History-Eintrag heissen soll
+        (z. B. 'Cs137_Maronen'); das kalibrierte Netto-Spektrum landet mit
+        Datum+Uhrzeit-Stempel als CSV in 'Net Spectra History'. Leerer Name
+        oder Abbruch = nicht speichern - der Report laeuft trotzdem."""
+        # 25.12.2026 (Nutzer-Wunsch): alle Abfragen auf Englisch
+        try:
+            name = simpledialog.askstring(
+                "Save to 'Net Spectra History'",
+                "Name for this net spectrum (e.g. Cs137_Maronen)\n"
+                "- leave empty = do not save:",
+                parent=self.top)
+        except Exception:
+            name = None
+        if not name or not name.strip():
+            return
+        import datetime as _dt
+        import re as _re
+        safe = _re.sub(r"[^A-Za-z0-9_-]+", "_", name.strip()).strip("_")
+        if not safe:
+            safe = "net_spectrum"
+        stamp = _dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        try:
+            os.makedirs(HISTORY_DIR, exist_ok=True)
+            path = os.path.join(HISTORY_DIR, f"{safe}_{stamp}.csv")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("energy,net_counts\n")
+                for e, v in zip(self.corrected, self.nets):
+                    fh.write(f"{e:.4f},{v:.4f}\n")
+            self.gui._append_log(
+                f"Net Spectra History: saved "
+                f"{os.path.basename(path)}")
+            self.gui.status_var.set(f"Saved to history: {safe}")
+        except Exception as exc:
+            self.gui._append_log(
+                f"Net Spectra History: save failed: {exc}")
+
     def _to_pdf(self) -> None:
+        # 25.12.2026 (Nutzer-Wunsch, Net-Spectra-History): vor dem Report
+        # das (kalibrierte) Netto-Spektrum unter Wuenschnamen + Zeitstempel
+        # in 'Net Spectra History' sichern
+        self._save_history_entry()
+        # 25.12.2026 (Nutzer-Bug): die PDF-Preferences auch auf diesem Pfad
+        # sichern (vorher nur bei "Done" im Panel / Schliessen per X)
+        self._persist_pdf_prefs()
         # the report takes the WINDOW's smoothing (top bar), not section 4 -
         # section 4 only serves the other modes
         spec = self._pdf_spec()
@@ -5619,6 +6597,9 @@ class InteractiveModeWindow:
 
     def _on_close(self) -> None:
         # closing with X is a deliberate cancel - no "are you sure?" dialog
+        # 25.12.2026: PDF-Preferences beim Schliessen sichern (die naechste
+        # Session erbt sie), solange das Fenster noch lebt
+        self._persist_pdf_prefs()
         for w in (self.box, self.ibox, self.multi_win):
             if w is not None:
                 try:

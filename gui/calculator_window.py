@@ -38,6 +38,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import sys
 import re
 import textwrap
 import tkinter as tk
@@ -58,6 +59,12 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+# 25.12.2026 (Nutzer-Wunsch): derselbe runde Button wie in der Haupt-
+# GUI (gn_button.py) - keine alten viereckigen ttk-Buttons mehr.
+from gn_button import GNButton  # noqa: E402
 DATA_PATH = os.path.join(HERE, "calculator.json")
 # Named reference sets (V0.26): one JSON file per reference, saved/loaded/
 # edited/deleted from the reference section with the user's file name.
@@ -321,13 +328,13 @@ class ActivityCalculatorWindow:
                                          width=18)          # editable: new names
         self.ref_name_box.pack(side="left", padx=(6, 4))
         self._refresh_ref_list()
-        ttk.Button(name_row, text="Save", width=7,
+        GNButton(name_row, text="Save", width=7,
                    command=self._save_reference_file).pack(side="left", padx=(4, 0))
-        ttk.Button(name_row, text="Load", width=7,
+        GNButton(name_row, text="Load", width=7,
                    command=self._load_reference_file).pack(side="left", padx=(4, 0))
-        ttk.Button(name_row, text="Delete", width=7,
+        GNButton(name_row, text="Delete", width=7,
                    command=self._delete_reference_file).pack(side="left", padx=(4, 0))
-        ttk.Button(name_row, text="New", width=7,
+        GNButton(name_row, text="New", width=7,
                    command=self._new_reference).pack(side="left", padx=(4, 0))
 
         # The value rows live in their own frame: pack (name row above) and
@@ -551,12 +558,12 @@ class ActivityCalculatorWindow:
 
         btns = ttk.Frame(self.top)
         btns.pack(fill="x", padx=8, pady=(2, 6))
-        ttk.Button(btns, text="Save", command=self._save_sample).pack(side="left")
-        self.delete_button = ttk.Button(btns, text="Delete",
+        GNButton(btns, text="Save", command=self._save_sample).pack(side="left")
+        self.delete_button = GNButton(btns, text="Delete",
                                         command=self._delete_selected)
         self.delete_button.pack(side="left", padx=(6, 0))
         # V0.33: exports the Shift+Click-marked points (+ note) as PDF.
-        ttk.Button(btns, text="Save to PDF",
+        GNButton(btns, text="Save to PDF",
                    command=self._save_pdf).pack(side="left", padx=(6, 0))
         self.status_label = tk.Label(btns, text="", anchor="w",
                                      background=self.pal.get("panel", "#1e1e1e"),

@@ -251,6 +251,22 @@ The form on the left is grouped into sections 1 to 6:
      Closing the window with X discards the session at once - it is taken
      as a deliberate cancel, no confirmation dialog.
 
+     Historic spectra (Net Spectra History):
+     "To PDF report" first asks for a name and saves the calibrated net
+     spectrum (with date/time stamp) into the "Net Spectra History"
+     folder. The "Load Historic Data" dropdown overlays previously saved
+     spectra in the live preview (each in its own colour, max. 30;
+     "Clear hist." removes them all). The spectrum dropdown (colour
+     swatch + name) picks which loaded spectrum to work on: all spectra
+     stay visible, but each keeps its OWN marks and calibration, and only
+     the ACTIVE spectrum's marks are shown and go into the PDF. In the
+     "PDF-preferences", "Sample + background on all pages" and "Include
+     loaded historic spectra on all pages" overlay the raw spectra and/or
+     the loaded historic spectra as extra curves on ALL pages (main,
+     zoom, log) - the two options are mutually exclusive. Spectra without
+     a calibration stay on the raw axis, and no two spectra ever share
+     the same line colour.
+
   Manual Overlay (in the Analysis Options box)
      The classic way (formerly "Run analysis"): you set up what the engine
      should look for and it evaluates the spectrum in one run.
@@ -458,7 +474,7 @@ Start notes in short: section 5 above; the window writes gui/app.log.
 7. VERSION
 ----------
 The running number sits small and grey in the bottom-right corner of the
-window, and in the title of the ReadMe window (currently V0.26). Every
+window, and in the title of the ReadMe window (currently V0.28). Every
 change of the interface gets the next number. The detailed development
 notes live in the author's diary (German), which is kept out of this
 repository; every state is also kept as a tag/commit here.
@@ -524,6 +540,52 @@ repository; every state is also kept as a tag/commit here.
                 to the signal feet - the same foot search as Manual Overlay
                 (before: a fixed +-FWHM window that broke off on the
                 continuum); the interactive FWHM subtracts the local baseline
+  V0.27         Interactive Mode: the "Clip negatives" choice moves into the
+                window's menu bar and is now honoured - before, the window's
+                curve was clamped to 0 on the display, so the clip choice
+                looked stuck "on"; the section 1 checkbox now serves Manual
+                Overlay + Auto Detect only. New PDF-preferences option
+                "Sample + background page": an extra page after the net
+                spectrum showing both raw spectra without subtraction, in two
+                colours, with the marked nuclide positions annotated (vertical
+                line + horizontal label at the top, the app's standard
+                annotation). The interactive window also gets a "Sample +
+                background" checkbox that overlays both raw spectra in the
+                live preview
+  V0.28         Net Spectra History + Interactive Mode: pressing "To PDF
+                report" in Interactive Mode asks for a name and saves the
+                calibrated net spectrum (with date/time stamp) into the new
+                "Net Spectra History" folder. A "Load Historic Data" dropdown
+                overlays those saved spectra in the live preview - each in its
+                own colour with a legend entry, up to 30 at once. A spectrum
+                dropdown (colour swatch + name) selects which loaded spectrum
+                to work on: every spectrum keeps its own marks and
+                calibration, only the ACTIVE spectrum's marks are shown in the
+                window and go into the PDF, while all spectra stay visible.
+                The PDF-preferences options "Sample + background" and
+                "Include loaded historic" overlay their spectra on ALL pages
+                (main, ranges, log) - there are no separate overview pages
+                anymore. The menu bar is two rows, so every button and slider
+                stays visible. Historic curves follow the window's Smooth
+                setting, and no two spectra share a line colour (the colour
+                pool avoids the net/sample/background colours and the PDF's
+                net colour). All history dialogs and messages are in English.
+                Fixes: the calibration name gets its own legend line; "Clip
+                negatives" works with loaded spectra; calibrating moves the
+                spectra (curves are drawn on the calibrated axis); the
+                interactive window's PDF preferences persist across sessions.
+                All buttons app-wide (main window, interactive window and the
+                activity calculator) use a new rounded, theme-independent
+                design whose width follows the measured text length exactly,
+                and their text is bold. Each loaded spectrum also keeps its
+                own calibration in
+                the report: the overlay curves (raw sample/background and
+                historic spectra) are drawn on THEIR OWN calibrated axes - as
+                performed in the interactive window, spectra without
+                calibration stay on the raw axis - while the annotations/marks
+                stay on the last active spectrum. The two overlay options
+                ("Sample + background" and "Include loaded historic spectra")
+                are mutually exclusive - only one can be active at a time
 
 DATA_SOURCES.txt names the reference works behind the numbers (BIPM - Table of
 Radionuclides, volumes 1-8, and ICRP), the license terms of that material and

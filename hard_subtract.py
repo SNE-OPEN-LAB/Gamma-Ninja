@@ -6186,6 +6186,7 @@ def save_matplotlib_plot(
     y_log: bool = False,
     auto_summary_lines: Optional[List[Tuple[str, str]]] = None,
     unfitted: bool = False,
+    overlays: Optional[List[Tuple[List[float], List[float], str, str]]] = None,
 ) -> bool:
     if not HAS_MATPLOTLIB:
         return False
@@ -6227,12 +6228,31 @@ def save_matplotlib_plot(
     )
     # Die Spektrumlinie etwas zarter (dünner) gezeichnet, bleibt aber klar sichtbar.
     ax.plot(x, y, color=plot_color("#1f77b4"), linewidth=0.6, label="net")
+    # 25.12.2026 (Nutzer-Wunsch): optionale Ueberlagerungskurven (Rohspektren
+    # und/oder historische Spektren) auf DERSELBEN Seite - jede in ihrer
+    # eigenen Farbe (wie im interaktiven Fenster), mit kleiner Legende.
+    if overlays:
+        for oe, oy, ocol, olbl in overlays:
+            try:
+                ax.plot(oe, oy, color=ocol, linewidth=0.6, label=olbl)
+            except Exception:
+                pass
+        _h, _l = ax.get_legend_handles_labels()
+        _keep = [(h, l) for h, l in zip(_h, _l) if l and l != "net"]
+        if _keep:
+            ax.legend([h for h, _ in _keep], [l for _, l in _keep],
+                      loc="best", fontsize=7, framealpha=0.8,
+                      ncol=2 if len(_keep) > 4 else 1)
+    all_ys = list(y)
+    if overlays:
+        for _oe, oy, _oc, _ol in overlays:
+            all_ys.extend(oy)
     minx = min(x)
     maxx = max(x)
     if maxx == minx:
         maxx = minx + 1.0
-    miny = min(min(y), 0.0)
-    maxy = max(max(y), 0.0)
+    miny = min(min(all_ys), 0.0)
+    maxy = max(max(all_ys), 0.0)
     if maxy == miny:
         maxy = maxy + 1.0
     plot_top = maxy * 1.05
@@ -15809,6 +15829,77 @@ def interactive_peak_stats(
     return centroid, fwhm, roi
 
 
+def overlay_color_pool(count: int, fixed_colors: List[str],
+                       bright: bool = False) -> List[str]:
+    """25.12.2026 (Nutzer-Wunsch): Farbpool fuer Overlay-Kurven - 'count'
+    Hex-Farben, die KEINE der fixed_colors (Netto/Sample/Hintergrund) wieder-
+    holen und die sich untereinander sowie zu den Fixfarben moeglichst weit
+    im Farbtonraum auseinanderliegen (greedy max-min-Abstand auf einem 2-
+    Grad-Raster). So kommt nie eine Spektrum-Kurve mit einer anderen in
+    dieselbe Farbe (Nutzer-Bug: Hintergrund == historisches Spektrum)."""
+    import colorsys
+
+    def hue_of(col: str) -> float:
+        try:
+            r = int(str(col)[1:3], 16) / 255.0
+            g = int(str(col)[3:5], 16) / 255.0
+            b = int(str(col)[5:7], 16) / 255.0
+        except (ValueError, IndexError):
+            return -1.0
+        h, _s, _v = colorsys.rgb_to_hsv(r, g, b)
+        return h * 360.0
+
+    def hue_dist(a: float, b: float) -> float:
+        d = abs(a - b) % 360.0
+        return min(d, 360.0 - d)
+
+    fixed_h = [hue_of(c) for c in (fixed_colors or [])]
+    fixed_h = [h for h in fixed_h if h >= 0.0]
+    sat, val = (0.55, 1.0) if bright else (0.85, 0.72)
+    cands = list(range(0, 360, 2))
+
+    def fix_score(h: float) -> float:
+        if not fixed_h:
+            return 180.0
+        return min(hue_dist(h, f) for f in fixed_h)
+
+    picked: List[float] = []
+    if count > 0:
+        # erster Treffer: der Fixfarben am weitesten entfernteste Ton
+        picked.append(max(cands, key=lambda h: (fix_score(h), -h)))
+        while len(picked) < int(count):
+            best = None
+            for h in cands:
+                if h in picked:
+                    continue
+                s = min(fix_score(h), min(hue_dist(h, p) for p in picked))
+                if best is None or s > best[0]:
+                    best = (s, h)
+            picked.append(best[1])
+    out: List[str] = []
+    for h in picked:
+        r, g, b = colorsys.hsv_to_rgb((h % 360.0) / 360.0, sat, val)
+        out.append("#%02x%02x%02x"
+                   % (round(r * 255), round(g * 255), round(b * 255)))
+    return out
+
+
+def overlay_series_color(idx: int, count: int = 30,
+                         bright: bool = False) -> str:
+    """25.12.2026 (Nutzer-Wunsch, Net-Spectra-History): eigene Farbe pro
+    Overlay-Kurve - HSV-Zyklus (gleicher Slot => stabile Farbe, unabhaengig
+    davon, wie viele Kurven insgesamt geladen sind). bright=True liefert
+    helle Toene fuer dunkle Canvas-/PDF-Hintergruende, bright=False
+    saettigte Toene fuer weisse Flaechen. (Fuer den GUI-Pool siehe
+    overlay_color_pool - dort werden die Fixfarben gemieden.)"""
+    import colorsys
+    n = max(1, int(count))
+    h = (float(idx) / float(n)) % 1.0
+    sat, val = (0.55, 1.0) if bright else (0.85, 0.72)
+    r, g, b = colorsys.hsv_to_rgb(h, sat, val)
+    return "#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255))
+
+
 def interactive_report(
     args: argparse.Namespace,
     spec: Dict[str, object],
@@ -16026,7 +16117,7 @@ def interactive_report(
     base_title = "Net spectrum - interactive mode"
 
     def _page(pe, pn, fa, t_cols, t_rows, t_title, suffix, badge,
-              y_log=False):
+              y_log=False, overlays=None):
         title = base_title + (suffix or "")
         save_matplotlib_plot(
             pdf_path, pe, pn, fa,
@@ -16037,11 +16128,99 @@ def interactive_report(
             table_rows=t_rows,
             badge=badge, pdf_pages=pdf_pages,
             relamp_bar_frac=0.0, show_relamp=False,
-            y_log=y_log)
+            y_log=y_log, overlays=overlays)
+
+    # 25.12.2026 (Nutzer-Wunsch): die Ueberlagerungen (Checkbox "Sample +
+    # background" bzw. "Include loaded historic" in den PDF-preferences)
+    # kommen AUF ALLEN Spektrum-Seiten vor (Hauptseite, Ranges, Log-Views) -
+    # die frueheren Extra-Seiten dafuer gibt es nicht mehr.
+    def _filter_overlays(ovs, lo, hi):
+        out = []
+        for oe, oy, oc, ol in ovs:
+            pairs = [(e, v) for e, v in zip(oe, oy) if lo <= e <= hi]
+            if len(pairs) < 2:
+                continue
+            out.append(([p[0] for p in pairs], [p[1] for p in pairs],
+                        oc, ol))
+        return out
+
+    # 25.12.2026 (Nutzer-Wunsch): die historischen Spektren ZUERST, weil ihre
+    # Farben (aus dem Spec / Fallback-Pool) vor den Sample/Background-
+    # Farben feststehen muessen: diese kommen aus einem Pool, der die NET-
+    # Farbe und ALLE History-Farben meidet - so teilen sich auf der Seite
+    # NIEMALS zwei Spektren dieselbe Linienfarbe.
+    ov_hist: List[Tuple[List[float], List[float], str, str]] = []
+    hist_used: List[str] = []
+    hist_specs = [h for h in (spec.get("hist_spectra") or [])
+                  if isinstance(h, dict) and h.get("path")]
+    if bool(spec.get("overlay_hist")) and hist_specs:
+        for h in hist_specs:
+            hp = str(h.get("path") or "")
+            hn = str(h.get("name") or os.path.basename(hp))
+            try:
+                rows = load_two_columns(hp, 0)
+            except Exception as exc:
+                print(f"Historic spectrum {hn}: not readable: {exc}",
+                      file=sys.stderr)
+                continue
+            he = [float(r[0]) for r in rows]
+            hy = [float(r[1]) for r in rows]
+            if smooth_win > 1:
+                hy = smooth_counts(hy, smooth_win)
+            # 25.12.2026 (Nutzer-Wunsch): JEWEILS eigene Kalibrierung dieses
+            # Spektrums (spec hist_spectra[].fit), soweit im interaktiven
+            # Fenster durchgefuehrt - nicht die Kalibrierung des aktiven
+            # Spektrums. Ohne Kalibrierung bleibt die Roh-Achse.
+            _hfit = h.get("fit")
+            if _hfit:
+                he = [interactive_apply_fit(_hfit, e) for e in he]
+            _col = str(h.get("color") or "") or overlay_series_color(
+                len(ov_hist), max(len(hist_specs), 1),
+                bright=(PLOT_MODE == "dark"))
+            hist_used.append(_col)
+            ov_hist.append((he, hy, _col, hn))
+
+    ov_raw: List[Tuple[List[float], List[float], str, str]] = []
+    if bool(spec.get("overlay_raw")):
+        m_ = min(len(s_rows), len(b_rows))
+        rt_ = sorted(
+            ((float(s_rows[i][0]), float(s_rows[i][1]),
+              float(b_rows[i][1]))
+             for i in range(m_) if math.isfinite(float(s_rows[i][0]))),
+            key=lambda t: t[0])
+        re_ = [t[0] for t in rt_]
+        rs_ = [t[1] for t in rt_]
+        rb_ = [t[2] for t in rt_]
+        if re_:
+            # 25.12.2026 (Nutzer-Wunsch): die Rohspektren gehoeren zur INPUT-
+            # Sitzung - sie liegen auf deren JEWEILS eigener Kalibrierung
+            # (spec "raw_fit"), soweit im interaktiven Fenster durchgefuehrt;
+            # ohne Kalibrierung bleibt die Roh-Achse.
+            _raw_fit = spec.get("raw_fit")
+            if _raw_fit:
+                re_ = [interactive_apply_fit(_raw_fit, e) for e in re_]
+            if smooth_win > 1:
+                rs_ = smooth_counts(rs_, smooth_win)
+                rb_ = smooth_counts(rb_, smooth_win)
+            # 25.12.2026 (Nutzer-Bug): Sample/Background durfen NICHT die
+            # Farbe der Netto-Kurve (plot_color("#1f77b4")) und keiner der
+            # History-Farben haben - Pool meidet beides.
+            _net_col = plot_color("#1f77b4")
+            _pool = overlay_color_pool(
+                2, [_net_col] + hist_used, bright=(PLOT_MODE == "dark"))
+            ov_raw.append((re_, rs_, _pool[0],
+                           "Sample: " + os.path.basename(
+                               str(spec.get("sample") or "sample"))))
+            ov_raw.append((re_, rb_, _pool[1],
+                           "Background: " + os.path.basename(
+                               str(spec.get("background") or "background"))))
+
+    all_overlays = ov_raw + ov_hist
 
     anns_main = annotations
     _page(corrected, disp_ys, anns_main, table_cols, table_rows, table_title,
-          "", "interactive")
+          "", "interactive", overlays=all_overlays or None)
+
     for lo_hi in (spec.get("ranges") or []):
         try:
             lo, hi = float(lo_hi[0]), float(lo_hi[1])
@@ -16053,14 +16232,16 @@ def interactive_report(
             continue
         fe, fn, fa = fr
         _page(fe, fn, fa, [], [], None,
-              f"  [Zoom {lo:g}-{hi:g} keV]", "interactive")
+              f"  [Zoom {lo:g}-{hi:g} keV]", "interactive",
+              overlays=_filter_overlays(all_overlays, lo, hi) or None)
 
     # V0.23: the section-5 log checkbox also drives the interactive report -
     # every linear page (main + each zoom) gets its logarithmic twin right
     # after the linear ones, exactly like the manual/auto mode (--log-plot)
     if bool(spec.get("log_plot")):
         _page(corrected, disp_ys, anns_main, [], [], None,
-              "  (log view)", "interactive + log", y_log=True)
+              "  (log view)", "interactive + log", y_log=True,
+              overlays=all_overlays or None)
         for lo_hi in (spec.get("ranges") or []):
             try:
                 lo, hi = float(lo_hi[0]), float(lo_hi[1])
@@ -16072,7 +16253,8 @@ def interactive_report(
             fe, fn, fa = fr
             _page(fe, fn, fa, [], [], None,
                   f"  [Zoom {lo:g}-{hi:g} keV]  (log view)",
-                  "interactive + log", y_log=True)
+                  "interactive + log", y_log=True,
+                  overlays=_filter_overlays(all_overlays, lo, hi) or None)
         print("Log views as extra plot pages (spec log_plot).")
 
     # 22.12. (Nutzer-Wunsch): Zerfallsschemata im interaktiven Report werden
