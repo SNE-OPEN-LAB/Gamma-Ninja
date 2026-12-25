@@ -1377,12 +1377,49 @@ def _clean_origin(text: str) -> str:
     return s.strip()
 
 
+def _curated_origin(key: str) -> str:
+    """User-friendly English origin text from nuclide_origins.ORIGIN_EN ('' if none).
+
+    Replaces the raw BNM-LNHB 'production' text (reaction lists +
+    'Possible impurities' fragments + source footers) under the decay schemes.
+    """
+    try:
+        import nuclide_origins
+    except Exception:
+        return ""
+    try:
+        txt = getattr(nuclide_origins, "ORIGIN_EN", {}).get(key, "")
+    except Exception:
+        return ""
+    return str(txt or "").strip()
+
+
 def scheme_page_text(nuclide_key: str) -> str:
-    """Kurztext unter einem Schema: Herkunft, Vorlaeufer, was das Bild zeigt."""
+    """Kurztext unter einem Schema: Herkunft, Vorlaeufer, was das Bild zeigt.
+
+    A curated English description (nuclide_origins.ORIGIN_EN) takes precedence
+    over the raw BNM-LNHB production text; the 'Parent:'/'Diagram:' tail of the
+    legacy string is kept. Falls back to the cleaned legacy origin / note.
+    """
     key = str(nuclide_key or "").strip().lower()
     ent = NUCLIDE_SCHEMES.get(key) or {}
-    origin = _clean_origin(NUCLIDE_ORIGIN.get(key) or "")
     caveat = str(ent.get("caveat") or "")
+    legacy = _clean_origin(NUCLIDE_ORIGIN.get(key) or "")
+    curated = _curated_origin(key)
+    if curated:
+        tail = ""
+        idx = legacy.find("· Parent:")
+        if idx != -1:
+            tail = " " + legacy[idx:]
+        else:
+            idx = legacy.find("Parent:")
+            if idx != -1:
+                tail = " · " + legacy[idx:]
+        out = "Formation: " + curated + tail
+        if caveat and caveat not in out:
+            out = out + "  ·  " + caveat
+        return out
+    origin = legacy
     if origin and caveat and caveat not in origin:
         origin = origin + "  ·  " + caveat
     if origin:

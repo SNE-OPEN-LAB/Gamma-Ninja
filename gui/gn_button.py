@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import math
 import tkinter as tk
-from typing import List
+import weakref
+from typing import List, Optional
 
 
 _GN_FONT = None
@@ -18,6 +19,51 @@ _GN_FONT = None
 # ~= 14) und die Umrandung etwas dicker.
 _GN_PAD_X = 14      # horizontaler Polster pro Seite (Textpolster)
 _GN_SCALE = 1.15    # Gesamtgroesse der Button-Form
+
+# 26.12.2026 (Nutzer-Bug, Windows + macOS): Ein tk.Canvas malt seinen
+# EIGENEN Hintergrund um die runde Kontur herum. Der Tk-Standard ist
+# "systemWindowBody" - auf Windows weislich, auf macOS (Dark Mode)
+# dunkelgrau: das Ergebnis war ein viereckiger, haesslicher Rand um jeden
+# runden Button. Fix: Der Button-Hintergrund folgt der GUI-Palette
+# (gn_set_theme_background, aufgerufen aus _apply_theme); Fallback ohne
+# Theme-Hook: die Farbe des naechsten Vorfahren mit eigener Hintergrund-
+# farbe. Live-Buttons werden beim Theme-Wechsel nachgefaerbt.
+_GN_THEME_BG: Optional[str] = None
+_GN_LIVE: "weakref.WeakSet[GNButton]" = weakref.WeakSet()
+
+
+def gn_set_theme_background(color: Optional[str]) -> None:
+    """Theme-Hook: setzt die Hintergrundfarbe ALLER GNButtons (bestehende
+    und kuenftige) auf die aktuelle Panel-Farbe. Wird vom GUI-Theme
+    (_apply_theme) und vom Kalkulator-Fenster aufgerufen - damit bleibt
+    der Bereich um den runden Button in jedem Modus (hell/dunkel/matrix)
+    und in jedem Fenster randlos."""
+    global _GN_THEME_BG
+    _GN_THEME_BG = str(color) if color else None
+    for _b in list(_GN_LIVE):
+        try:
+            if _GN_THEME_BG:
+                _b.configure(background=_GN_THEME_BG)
+            _b._draw()
+        except Exception:
+            pass
+
+
+def _gn_master_bg(master) -> str:
+    """Fallback ohne Theme-Hook: sucht den naechsten Vorfahren mit eigener
+    Hintergrundfarbe. tk-Widgets haben "bg"; ttk-Frames kennen die Option
+    nicht (TclError) - dann laeuft die Suche weiter nach oben."""
+    _m = master
+    while _m is not None:
+        for _opt in ("bg", "background"):
+            try:
+                _v = _m.cget(_opt)
+            except tk.TclError:
+                continue
+            if _v:
+                return str(_v)
+        _m = getattr(_m, "master", None)
+    return ""
 
 
 def _gn_font():
@@ -51,7 +97,17 @@ class GNButton(tk.Canvas):
 
     def __init__(self, master, text: str = "", command=None, width=None,
                  state: str = "normal", **kw) -> None:
-        super().__init__(master, highlightthickness=0, bd=0, **kw)
+        # 26.12.2026 (Nutzer-Bug): Hintergrund = Theme-Farbe (gn_set_theme_
+        # background) oder die Farbe des Vorfahren - NIE der Tk-Standard
+        # (systemWindowBody), der als rechteckiger Rand um den runden
+        # Button auffiel (weiss auf Windows, dunkelgrau auf macOS).
+        self._bg = _GN_THEME_BG or _gn_master_bg(master)
+        _init_kw = {"highlightthickness": 0, "bd": 0}
+        if self._bg:
+            _init_kw["background"] = self._bg
+        _init_kw.update(kw)
+        super().__init__(master, **_init_kw)
+        _GN_LIVE.add(self)
         self._cmd = command
         self._text = text
         self._state = state

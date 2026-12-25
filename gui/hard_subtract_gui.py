@@ -64,8 +64,11 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 # 25.12.2026: runder Button aus dem gemeinsamen Modul (gn_button.py) -
 # nutzt jetzt auch das Kalkulator-Fenster.
+# 26.12.2026 (Nutzer-Bug): gn_set_theme_background - der Button-Hintergrund
+# folgt der Palette (kein weisser Rand auf Windows, kein dunkelgrauer auf
+# macOS mehr um die runden Buttons).
 from gn_button import (GNButton, _gn_font,  # noqa: E402
-                       _GN_PAD_X, _GN_SCALE)
+                       _GN_PAD_X, _GN_SCALE, gn_set_theme_background)
 ROOT = os.path.dirname(HERE)
 ENGINE_PATH = os.path.join(ROOT, "hard_subtract.py")
 INPUT_DIR = os.path.join(ROOT, "INPUT")
@@ -3220,6 +3223,12 @@ class GammaGui:
         (es folgt der macOS-System-Darstellung) wird nicht mehr benutzt."""
         dark = bool(self.dark_var.get()) or bool(self.matrix_var.get())
         pal = self._palette()
+        # 26.12.2026 (Nutzer-Bug): die GNButtons bekommen die Panel-Farbe als
+        # Hintergrund - sonst malt der Canvas seinen Tk-Standard (auf Windows
+        # weis, auf macOS dunkelgrau) und liess einen viereckigen Rand um die
+        # runden Buttons entstehen. Gilt fuer ALLE Fenster (auch Kalkulator
+        # und Dialoge) und alle Modi (hell/dunkel/matrix).
+        gn_set_theme_background(pal["panel"])
         style = self.style
         try:
             style.theme_use("clam")

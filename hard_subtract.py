@@ -6202,6 +6202,13 @@ def save_matplotlib_plot(
     fig_w_pts0 = max(6.0, width / 100.0) * 72.0
     legend_items = _legend_entries(annotations, show_relamp, unfitted=unfitted,
                                    log_on=bool(y_log))
+    # 26.12.2026 (Nutzer-Bug, interactive PDF): wenn Ueberlagerungs-Spektren
+    # (sample/background/history) gezeichnet werden, wandert der "net"-Eintrag
+    # in die Legenden-Box IM Diagramm (zu den anderen Spektrum-Legenden) und
+    # faellt in der Kopfzeilen-Legende weg - alle Spektrum-Legenden sitzen in
+    # EINER Box innerhalb des Spektrum-Fensters, kein doppeltes "net" mehr.
+    if overlays:
+        legend_items = [it for it in legend_items if it[0] != "net"]
     head_span_pts = LEGEND_HEAD_SPAN_FRAC * fig_w_pts0
     side_gap_pts = LEGEND_HEADER_SIDE_GAP * fig_w_pts0
     title_natural_pts = max(1.0, len(str(title))) * 0.55 * 11.0
@@ -6238,7 +6245,11 @@ def save_matplotlib_plot(
             except Exception:
                 pass
         _h, _l = ax.get_legend_handles_labels()
-        _keep = [(h, l) for h, l in zip(_h, _l) if l and l != "net"]
+        # 26.12.2026 (Nutzer-Bug): "net" steht jetzt AUCH in dieser Box - die
+        # Diagramm-Legende zeigt net + alle Ueberlagerungen als EINE Box
+        # (zuvor wurde "net" hier rausgefiltert und sass in der Kopfzeilen-
+        # Legende aussen ueber dem Spektrum: zwei Boxen, grosses Durcheinander).
+        _keep = [(h, l) for h, l in zip(_h, _l) if l]
         if _keep:
             ax.legend([h for h, _ in _keep], [l for _, l in _keep],
                       loc="best", fontsize=7, framealpha=0.8,

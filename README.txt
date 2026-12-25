@@ -15,7 +15,7 @@
  Coding      : QWEN3.8 FlashNext & QWEN4 35B
  Code-Check  : SCANOSS SBOM
  License     : Open Source
- Release     : V0.24  (22.12.2026)
+ Release     : V0.29  (26.12.2026)
  This ReadMe: README.txt in the project folder - open it inside the app
               with Help > ReadMe (its own reading window, no editor).
 
@@ -474,7 +474,7 @@ Start notes in short: section 5 above; the window writes gui/app.log.
 7. VERSION
 ----------
 The running number sits small and grey in the bottom-right corner of the
-window, and in the title of the ReadMe window (currently V0.28). Every
+window, and in the title of the ReadMe window (currently V0.29). Every
 change of the interface gets the next number. The detailed development
 notes live in the author's diary (German), which is kept out of this
 repository; every state is also kept as a tag/commit here.
@@ -586,6 +586,15 @@ repository; every state is also kept as a tag/commit here.
                 stay on the last active spectrum. The two overlay options
                 ("Sample + background" and "Include loaded historic spectra")
                 are mutually exclusive - only one can be active at a time
+  V0.29         Fixes: the rounded buttons no longer show a rectangular
+                halo - the button background follows the window theme
+                (before: the widget's system default painted a white
+                rectangle on Windows and a dark grey one on macOS around
+                every button); all windows, including the activity
+                calculator, in every mode. Interactive PDF: the "net"
+                legend joins the sample/background/history legends in ONE
+                box inside the spectrum plot (before: two legend boxes,
+                one of them outside the plot)
 
 DATA_SOURCES.txt names the reference works behind the numbers (BIPM - Table of
 Radionuclides, volumes 1-8, and ICRP), the license terms of that material and

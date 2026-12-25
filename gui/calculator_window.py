@@ -64,7 +64,9 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 # 25.12.2026 (Nutzer-Wunsch): derselbe runde Button wie in der Haupt-
 # GUI (gn_button.py) - keine alten viereckigen ttk-Buttons mehr.
-from gn_button import GNButton  # noqa: E402
+# 26.12.2026 (Nutzer-Bug): gn_set_theme_background - Button-Hintergrund
+# folgt der Fenster-Palette (kein viereckiger Canvas-Rand mehr).
+from gn_button import GNButton, gn_set_theme_background  # noqa: E402
 DATA_PATH = os.path.join(HERE, "calculator.json")
 # Named reference sets (V0.26): one JSON file per reference, saved/loaded/
 # edited/deleted from the reference section with the user's file name.
@@ -218,6 +220,13 @@ class ActivityCalculatorWindow:
                  get_mode: Optional[Callable[[], str]] = None) -> None:
         self.parent = parent
         self.pal = dict(palette or {})
+        # 26.12.2026 (Nutzer-Bug): die Buttons dieses Fensters bekommen die
+        # Panel-Farbe als Hintergrund (Theme-Hook aus gn_button.py) - der
+        # Tk-Canvas-Standard (weiss auf Windows / dunkelgrau auf macOS)
+        # war der viereckige Rand um die runden Buttons.
+        _panel = self.pal.get("panel")
+        if _panel:
+            gn_set_theme_background(_panel)
         self.on_close = on_close
         self._nuclides_input = list(nuclides) if nuclides else None
         self.selected: Optional[int] = None   # index into history
