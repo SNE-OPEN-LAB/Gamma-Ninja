@@ -2114,6 +2114,7 @@ _ANN_DEFAULTS: Dict[str, object] = dict(
     mark_only=False, chain=None, variant=None, color=None, rel_amp=None,
     has_window=False, window=None, label="", expected_energy=None,
     compton_band=None, compton_band_owner=False, compton_marker=False,
+    compton_band_label=None,
     peak_text="", peak_index=None, baseline=None, sigma=None, nuclide_key=None,
     fwhm=None, fwhm_left=None, fwhm_right=None, fwhm_half_y=None,
     no_calib=False,
@@ -6446,7 +6447,8 @@ def save_matplotlib_plot(
                     mid_y = median([p[1] for p in seg_b])
                     ax.text(
                         mid_x, max(float(mid_y) * 1.3, maxy * 0.06),
-                        "Compton region", color=color, fontsize=8,
+                        str(a.get("compton_band_label") or "Compton region"),
+                        color=color, fontsize=8,
                         alpha=0.9, ha="center", zorder=4.0,
                     )
         # Compton-Marker (Kante/Backscatter): gestrichelte Senkrechte durchs
@@ -16227,6 +16229,48 @@ def interactive_report(
                                str(spec.get("background") or "background"))))
 
     all_overlays = ov_raw + ov_hist
+
+    # 29.12. (Nutzer-Wunsch): Compton-Linien aus dem interaktiven Fenster -
+    # Backscatter-Peak (links) + Compton-Kante (rechts) als gestrichelte
+    # Senkrechte, dazwischen die Flaeche schraffiert = "Compton Continuum".
+    # Gleicher Stil wie im manuellen Overlay (compton_marker / compton_band),
+    # dadurch gezeichnet auf der Hauptseite und auf allen Zoom-Seiten, die
+    # diese Energien enthalten.
+    _cp = spec.get("compton")
+    if isinstance(_cp, dict) and _cp.get("x0") is not None \
+            and _cp.get("x1") is not None:
+        _cx0, _cx1 = float(_cp["x0"]), float(_cp["x1"])
+        if _cx1 < _cx0:
+            _cx0, _cx1 = _cx1, _cx0
+
+        def _curve_y_at(e_x: float) -> float:
+            """Hoehe der (geglaetteten) Kurve bei e_x - nur fuer das y-Feld
+            der Annotation (die Senkrechte selbst laeuft ueber die volle
+            Hoehe, das Hatch folgt der echten Kurve)."""
+            if not corrected or not disp_ys:
+                return 0.0
+            if e_x <= corrected[0]:
+                return float(disp_ys[0])
+            if e_x >= corrected[-1]:
+                return float(disp_ys[-1])
+            import bisect as _bs
+            _i = _bs.bisect_left(corrected, e_x)
+            if _i <= 0:
+                return float(disp_ys[0])
+            _xa, _xb = corrected[_i - 1], corrected[_i]
+            _t = (e_x - _xa) / (_xb - _xa) if _xb != _xa else 0.0
+            return float(disp_ys[_i - 1]) * (1.0 - _t) + float(disp_ys[_i]) * _t
+
+        _ccol = plot_color("#17becf")
+        annotations.append(make_annotation(
+            x=_cx1, y=_curve_y_at(_cx1), detected=True, mark_only=True,
+            color=_ccol, label="Compton Edge %.0f keV" % _cx1,
+            compton_band=(_cx0, _cx1), compton_band_owner=True,
+            compton_marker=True, compton_band_label="Compton Continuum"))
+        annotations.append(make_annotation(
+            x=_cx0, y=_curve_y_at(_cx0), detected=True, mark_only=True,
+            color=_ccol, label="Backscatter Peak %.0f keV" % _cx0,
+            compton_marker=True))
 
     anns_main = annotations
     _page(corrected, disp_ys, anns_main, table_cols, table_rows, table_title,

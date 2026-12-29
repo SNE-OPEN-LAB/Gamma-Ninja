@@ -21,7 +21,7 @@ kind of counts the main analysis reports for a peak.
 The reference values are saved and reloaded automatically (calculator.json
 next to this file). Since V0.26 the reference section also offers named
 reference sets: Save / Load / Delete with a file name, one JSON file per
-set in the folder calculator_refs next to this file; editing means load,
+set in the top-level folder 'Reference Points'; editing means load,
 change the values and Save again. Every saved sample measurement stays in
 the history of the plot: one point per measurement with date, sample name
 and nuclide, error bar = +/- dC. A horizontal scroll bar pans through the
@@ -67,12 +67,23 @@ if HERE not in sys.path:
 # 26.12.2026 (Nutzer-Bug): gn_set_theme_background - Button-Hintergrund
 # folgt der Fenster-Palette (kein viereckiger Canvas-Rand mehr).
 from gn_button import GNButton, gn_set_theme_background  # noqa: E402
+# 26.12.2026 (SIM-Modul Stufe 1): rechte Fenstersektion mit dem
+# Detektor/Abschirmungs-Querschnitt und den Sim-Steuerungen.
+from geometry_view import EfficiencySimPanel, ResultWindow  # noqa: E402
 DATA_PATH = os.path.join(HERE, "calculator.json")
 # Named reference sets (V0.26): one JSON file per reference, saved/loaded/
 # edited/deleted from the reference section with the user's file name.
-REFS_DIR = os.path.join(HERE, "calculator_refs")
+# 29.12. (Nutzer): moved OUT of gui/ into the visible top-level folder
+# "Reference Points" (next to Setup Files / Synthetic Calibration / ...),
+# so the user can actually SEE and manage the reference JSONs.
+REFS_DIR = os.path.join(os.path.dirname(HERE), "Reference Points")
 # Default folder for "Save to PDF" (V0.33) - the same OUTPUT the engine uses.
 OUTPUT_DIR = os.path.join(os.path.dirname(HERE), "OUTPUT")
+# 27.12. (Nutzer): simulated efficiency curves live in their own folder
+# "Synthetic Calibration" - the curve loader + history use it, NOT OUTPUT.
+SYNTH_DIR = os.path.join(os.path.dirname(HERE), "Synthetic Calibration")
+# 28.12. (Nutzer): the activity results saved with "Save" live here
+ACTIVITY_DIR = os.path.join(os.path.dirname(HERE), "Activity Results")
 
 # Fallback nuclide list - only used when the app cannot hand over its own
 # nuclide table (e.g. when this module is tested on its own).
@@ -210,6 +221,95 @@ class HScrollBar:
         self._redraw()
 
 
+class VScrollBar:
+    """A vertical scrollbar drawn on a tk.Canvas (28.12.).
+
+    Same reason as HScrollBar: on the user's macOS Tk the native and ttk
+    scrollbars repeatedly rendered in system colours instead of the
+    configured ones - a canvas-drawn bar has colours that are 100 % ours.
+    API compatible with the parts of tk.Scrollbar the calculator uses:
+    set(lo, hi), get() -> (lo, hi) and command(origin, fraction), where
+    fraction is the thumb's position on the track (0..1, top = 0). When
+    nothing can be scrolled, only the trough is drawn - no thumb.
+    """
+
+    def __init__(self, master, command=None, width: int = 14,
+                 trough: str = "#101010", border: str = "#4a4a4a",
+                 slider: str = "#9a9a9a",
+                 slider_active: str = "#d8d8d8") -> None:
+        self.command = command
+        self.trough = trough
+        self.border = border
+        self.slider = slider
+        self.slider_active = slider_active
+        self.width = int(width)
+        self.lo = 0.0
+        self.hi = 1.0
+        self._drag = False
+        self.canvas = tk.Canvas(master, width=self.width,
+                                highlightthickness=0, borderwidth=0,
+                                bg=trough)
+        self.canvas.bind("<Configure>", lambda _e: self._redraw())
+        self.canvas.bind("<Button-1>", self._on_click)
+        self.canvas.bind("<B1-Motion>", self._on_drag)
+        self.canvas.bind("<ButtonRelease-1>", self._on_release)
+
+    # --- Scrollbar-like API ------------------------------------------------
+    def set(self, lo: float, hi: float) -> None:
+        self.lo = max(0.0, min(1.0, float(lo)))
+        self.hi = max(0.0, min(1.0, float(hi)))
+        if self.hi < self.lo:
+            self.hi = self.lo
+        self._redraw()
+
+    def get(self) -> Tuple[float, float]:
+        return (self.lo, self.hi)
+
+    # --- drawing -----------------------------------------------------------
+    def _full_window(self) -> bool:
+        return (self.hi - self.lo) >= 0.999
+
+    def _redraw(self) -> None:
+        c = self.canvas
+        c.delete("all")
+        h = int(c.winfo_height())
+        if h < 10:
+            return
+        # subtle border around the trough
+        c.create_rectangle(0, 0, self.width - 1, h, outline=self.border,
+                           width=1)
+        if self._full_window():
+            return                      # nothing to scroll -> no thumb
+        span = self.hi - self.lo
+        th = max(28, int(h * span))
+        y0 = int((h - th) * self.lo)
+        color = self.slider_active if self._drag else self.slider
+        c.create_rectangle(2, y0, self.width - 3, y0 + th,
+                           fill=color, outline="")
+
+    # --- interaction -------------------------------------------------------
+    def _frac_from_event(self, event) -> float:
+        h = max(1, int(self.canvas.winfo_height()))
+        span = self.hi - self.lo
+        pos = (event.y / h) - span / 2.0      # thumb centres on the click
+        return max(0.0, min(1.0, pos))
+
+    def _on_click(self, event) -> None:
+        self._drag = True
+        if self.command and not self._full_window():
+            self.command("moveto", self._frac_from_event(event))
+        else:
+            self._redraw()
+
+    def _on_drag(self, event) -> None:
+        if self.command and not self._full_window():
+            self.command("dragto", self._frac_from_event(event))
+
+    def _on_release(self, _event) -> None:
+        self._drag = False
+        self._redraw()
+
+
 class ActivityCalculatorWindow:
     """The Bq/kg activity calculator as its own (dark) window."""
 
@@ -230,6 +330,7 @@ class ActivityCalculatorWindow:
         self.on_close = on_close
         self._nuclides_input = list(nuclides) if nuclides else None
         self.selected: Optional[int] = None   # index into history
+        self.sim_panel = None                 # set in __init__ after _build_plot
         self._saving = False                  # guard against save loops
         # V0.33: indices of the points marked (Shift+Click) for the PDF.
         # V0.26 (Nutzer-Bug): eine LISTE, nicht ein Set - die Reihenfolge der
@@ -241,11 +342,57 @@ class ActivityCalculatorWindow:
         self.get_mode = get_mode or (lambda: "light")
 
         self.top = tk.Toplevel(parent)
-        self.top.title("Activity calculator - Bq/kg")
+        self.top.title("Activity calculator - Bq/kg  +  Efficiency SIM")
         try:
             self.top.configure(background=self.pal.get("panel", "#1e1e1e"))
         except tk.TclError:
             pass
+
+        # 26.12.2026 (SIM-Modul Stufe 1): das Fenster ist zweigeteilt -
+        # links der klassische Calculator (unveraendert), rechts das neue
+        # Detektor/Abschirmungs-Modul. Der rechte Pane ist so breit wie der
+        # linke Inhalt, dadurch wird das Fenster automatisch ~2x breit.
+        # 28.12. (Nutzer): BOTH columns are SCROLLABLE now - when the
+        # window or the screen is small, all content stays reachable via
+        # the mouse wheel (over that column) or its vertical bar.
+        # 28.12. (Nutzer-Korrektur): the LEFT bar sits at the OUTER LEFT
+        # edge of the window, the RIGHT bar in the MIDDLE (between the
+        # columns); both columns split the remaining width EQUALLY. The
+        # inner frames keep ALL content, so every build method below is
+        # unchanged. (Canvas-drawn bars for the same reason as the
+        # horizontal plot scrollbar: the macOS-Tk native bars are
+        # invisible.)
+        def _make_col():
+            bar = VScrollBar(
+                self.top,
+                trough=self.pal.get("bg", "#101010"),
+                border=self.pal.get("border", "#4a4a4a"),
+                slider="#9a9a9a", slider_active="#d8d8d8")
+            canvas = tk.Canvas(self.top,
+                               bg=self.pal.get("panel", "#1e1e1e"),
+                               highlightthickness=0, borderwidth=0)
+            frame = ttk.Frame(canvas)
+            win_id = canvas.create_window((0, 0), window=frame, anchor="nw")
+            bar.canvas.pack(side="left", fill="y", padx=(2, 0), pady=2)
+            canvas.pack(side="left", fill="both", expand=True)
+            # back-references so the generic handlers know the trio
+            bar._gn_canvas = canvas
+            canvas._gn_bar = bar
+            canvas._gn_win_id = win_id
+            frame.bind("<Configure>",
+                       lambda _e, c=canvas, f=frame:
+                       self._on_col_frame_configure(c, f))
+            canvas.bind("<Configure>",
+                        lambda _e, c=canvas, f=frame:
+                        self._on_col_canvas_configure(c, f, _e))
+            bar.command = lambda origin, frac, c=canvas: \
+                self._on_col_bar(c, origin, frac)
+            return bar, canvas, frame, win_id
+
+        (self._left_bar, self.left_canvas, self.left,
+         self._left_win_id) = _make_col()
+        (self._right_bar, self.right_canvas, self.right,
+         self._right_win_id) = _make_col()
 
         # --- persistent data ------------------------------------------------
         data = self._load_data()
@@ -262,38 +409,251 @@ class ActivityCalculatorWindow:
         self._build_sample()
         # --- results + buttons ----------------------------------------------
         self._build_result()
+        # --- section 3: optional SIM efficiency curve (left) -----------------
         # --- plot + horizontal scroll bar -----------------------------------
         self._build_plot()
+        # --- right section: efficiency SIM module (stage 1) ------------------
+        self.sim_panel = EfficiencySimPanel(
+            self.right, self.pal,
+            nuclides=self._nuclides(),
+            list_references=self._ref_names,
+            get_mode=self.get_mode)
+        # 27.12. (Nutzer): the curve window gets a dashed vertical marker
+        # at the nuclide selected at the TOP LEFT of this window (standard
+        # app annotation: dashed line + horizontal label at the top).
+        self.sim_panel.nuclide_mark_provider = self._nuclide_mark
 
-        self._recalc()
+        # 28.12. (Nutzer): nothing is computed on open - the result box
+        # waits for the "Calculate" click.
+        self.res_activity.configure(text="Activity of sample:  -")
+        self.res_conc.configure(text="press 'Calculate' to compute the "
+                                     "activity concentration")
         self._refresh_plot()
+        # 28.12. (Nutzer-Report "Optik zerschossen"): propagate the
+        # content's natural size to BOTH canvases once, right here - the
+        # frame Configure events do not necessarily fire for every added
+        # child, and without this the toplevel opens tiny and
+        # _fit_to_screen shrinks both figures to slivers.
+        for _c, _f in ((self.left_canvas, self.left),
+                       (self.right_canvas, self.right)):
+            self._on_col_frame_configure(_c, _f)
         # V0.34: wenn das Fensterhoehe + alles andere hoeher ist als der
         # nutzbare Bildschirm, wird der Plot verkleinert - der Scrollbalken
         # muss immer sichtbar bleiben (Nutzer: "Scrollbar ganz unten ist weg").
         self._fit_to_screen()
+        # 28.12. (Nutzer): second pass once the window is mapped - the WM
+        # may give less height than requested (the SIM column was cut
+        # off at the bottom before this).
+        self.top.after(350, self._fit_to_screen)
+        # 28.12. (Nutzer): the doubled-plot fix runs shortly after map
+        # (twice - the map timing varies with the window manager).
+        self.top.after(150, self._clean_plot_canvas)
+        self.top.after(600, self._clean_plot_canvas)
         self.top.protocol("WM_DELETE_WINDOW", self._close)
+        # 28.12. (Nutzer): the mouse wheel scrolls the column the pointer
+        # is over (the binding lives on the toplevel - Tk wheel events
+        # only fire on the widget under the pointer).
+        self.top.bind("<MouseWheel>", self._on_mousewheel)
+
+    # --- 28.12. (Nutzer): scrollable columns (left AND right) --------------
+    def _on_col_frame_configure(self, canvas: tk.Canvas,
+                                frame: ttk.Frame, _event=None) -> None:
+        """The inner frame grew or shrank - the scroll region follows the
+        content, the bar follows the visible fraction.
+
+        SIZE PROPAGATION (28.12. Nutzer-Report "Optik zerschossen, Fenster
+        startet verkleinert"): a canvas does NOT request the size of its
+        embedded window items - without this the toplevel opened tiny,
+        _fit_to_screen then saw a tiny 'avail' and shrank BOTH figures to
+        slivers. The canvas' REQUESTED width AND height therefore follow
+        the content's NATURAL size (width: pinning it to the allocation
+        used to squeeze the column in a feedback loop)."""
+        try:
+            bbox = canvas.bbox("all")
+            if bbox is not None:
+                canvas.configure(scrollregion=bbox)
+        except tk.TclError:
+            pass
+        try:
+            req_w = int(frame.winfo_reqwidth())
+            if req_w > 1:
+                canvas.configure(width=req_w)
+            req_h = int(frame.winfo_reqheight())
+            if req_h > 1:
+                canvas.configure(height=req_h)
+        except (tk.TclError, ValueError):
+            pass
+        self._update_col_bar(canvas)
+
+    def _on_col_canvas_configure(self, canvas: tk.Canvas,
+                                 frame: ttk.Frame, event) -> None:
+        """The item takes the canvas' width - but NEVER less than the
+        content's natural width (pinning it to the allocation squeezed
+        the column). Extra room still stretches the content, like the
+        plain-frame layout before."""
+        try:
+            w = max(int(event.width), int(frame.winfo_reqwidth()))
+            canvas.itemconfigure(canvas._gn_win_id, width=w)
+        except (tk.TclError, ValueError, AttributeError):
+            pass
+        self._update_col_bar(canvas)
+
+    def _update_col_bar(self, canvas: tk.Canvas) -> None:
+        bar = getattr(canvas, "_gn_bar", None)
+        if bar is None:
+            return
+        try:
+            lo, hi = canvas.yview()
+            bar.set(lo, hi)
+        except tk.TclError:
+            pass
+
+    def _on_col_bar(self, canvas: tk.Canvas, _origin: str,
+                    frac: float) -> None:
+        """Drag on a vertical bar: the fraction is the thumb's CENTRE -
+        shift it so the visible window ends up around it."""
+        try:
+            lo, hi = canvas.yview()
+        except tk.TclError:
+            return
+        span = hi - lo
+        if span >= 0.999:
+            return                      # nothing to scroll
+        new = frac - span / 2.0
+        canvas.yview_moveto(max(0.0, min(1.0 - span, new)))
+        self._update_col_bar(canvas)
+
+    def _on_mousewheel(self, event) -> None:
+        """Scroll the column the pointer is over (left OR right)."""
+        try:
+            w = self.top.winfo_containing(int(event.x_root),
+                                          int(event.y_root))
+        except tk.TclError:
+            return
+        target = None
+        while w is not None:
+            for canvas in (self.left_canvas, self.right_canvas):
+                if w is canvas:
+                    target = canvas
+                    break
+            if target is not None:
+                break
+            w = getattr(w, "master", None)
+        if target is None:
+            return
+        try:
+            lo, hi = target.yview()
+        except tk.TclError:
+            return
+        span = hi - lo
+        if span >= 0.999:
+            return                      # nothing to scroll
+        delta = int(event.delta)
+        if abs(delta) <= 3:             # Linux: lines per notch
+            step = -0.12 * delta
+        else:                           # macOS / Windows: +/-120 per notch
+            step = -0.12 if delta > 0 else 0.12
+        target.yview_moveto(max(0.0, min(1.0 - span, lo + step)))
+        self._update_col_bar(target)
+
+    def _clean_plot_canvas(self) -> None:
+        """28.12. (Nutzer: "Plot erscheint doppelt beim ersten Oeffnen,
+        ein Resize repariert es"): a resize goes through the backend's
+        clean path (_resize_figure_for_canvas_size deletes the stale
+        image item and re-creates it at the new size). On first open that
+        path can miss the first size change, so the OLD photo stays
+        stacked under the new one. Run the clean path once shortly after
+        the window is mapped and drop any stale image item besides the
+        current one - the resize fix, applied automatically."""
+        try:
+            lw = self.canvas.get_tk_widget()
+            w, h = int(lw.winfo_width()), int(lw.winfo_height())
+            if w > 1 and h > 1:
+                fn = getattr(self.canvas, "_resize_figure_for_canvas_size",
+                             None)
+                if callable(fn):
+                    fn(w, h)
+            cur = getattr(self.canvas, "_tkcanvas_image_region", None)
+            for it in lw.find_all():
+                if it != cur and lw.type(it) == "image":
+                    lw.delete(it)
+            self.fig.canvas.draw_idle()
+        except (tk.TclError, AttributeError, ValueError):
+            pass
 
     def _fit_to_screen(self) -> None:
-        """Shrinks the plot figure so the whole window (scroll bar included)
-        fits the usable screen area. No-op when there is room."""
+        """28.12. (Nutzer, rewrite after the SIM panel made the window
+        taller than the screen): BOTH columns are fitted. The old version
+        only shrank the left plot - and its 'chrome' included the whole
+        tall SIM panel, so the plot was squeezed to a sliver (the history
+        points vanished) while the window bottom stayed cut off
+        (Simulation setup buttons half visible). Now each overflowing
+        column shrinks its own figure: the left plot by pixels, the SIM
+        sketch proportionally (GeometryView.set_fit_scale). A second pass
+        runs after the window is mapped - the WM may hand out less
+        height than requested."""
         try:
             self.top.update_idletasks()
             screen_h = int(self.top.winfo_screenheight())
-            canvas_widget = self.canvas.get_tk_widget()
-            canvas_h = int(canvas_widget.winfo_reqheight())
-            total_h = int(self.top.winfo_reqheight())
-            chrome = max(0, total_h - canvas_h)     # everything but the plot
-            avail = screen_h - 90 - chrome          # menue + fensterrand + padding
-            avail = max(200, min(avail, canvas_h))
-            cur_h_px = canvas_h
-            if cur_h_px > avail:
-                new_in = max(2.0, avail / 100.0)
-                self.fig.set_size_inches(float(self.fig.get_size_inches()[0]),
-                                         new_in)
-                # das Tk-Widget dem neuen Figure-Format folgen lassen
-                canvas_widget.configure(width=int(canvas_widget.winfo_reqwidth()),
-                                        height=int(new_in * 100))
+            avail = max(320, screen_h - 90)        # menue + fensterrand
+            # mapped windows may be shorter than requested (WM cap):
+            try:
+                win_h = int(self.top.winfo_height())
+                if win_h > 1:
+                    avail = min(avail, win_h)
+            except (tk.TclError, ValueError):
+                pass
+
+            # --- left column: the measurement plot -------------------
+            lw = self.canvas.get_tk_widget()
+            lw.update_idletasks()
+            left_req = int(self.left.winfo_reqheight())
+            if left_req > avail:
+                over = left_req - avail
+                w_in, h_in = self.fig.get_size_inches()
+                dpi = float(self.fig.dpi)
+                new_h = max(1.5, h_in - over / dpi)   # 1.5 in keeps the chrome readable
+                self.fig.set_size_inches(w_in, new_h)
+                lw.configure(width=int(lw.winfo_reqwidth()),
+                             height=int(new_h * dpi))
                 self.fig.canvas.draw_idle()
+            self.top.update_idletasks()
+
+            # --- right column: the SIM sketch -------------------------
+            if self.sim_panel is not None:
+                view = self.sim_panel.view
+                right_req = int(self.right.winfo_reqheight())
+                if right_req > avail:
+                    over = right_req - avail
+                    sk = view.canvas.get_tk_widget()
+                    sk.update_idletasks()
+                    sk_h_px = int(sk.winfo_reqheight())
+                    # the scale is RELATIVE TO THE NATURAL size: k maps
+                    # the natural height (inches x dpi) onto the pixels
+                    # that are left after the overflow was cut.
+                    nat_h_px = view.figure_natural_size[1] * float(view.fig.dpi)
+                    if sk_h_px > 1 and nat_h_px > 1:
+                        k = max(0.55, float(sk_h_px - over) / nat_h_px)
+                        view.set_fit_scale(k)
+            # 28.12. (Nutzer "Bild doppelt beim ersten Oeffnen"): the
+            # first-open fit resizes both figures; an idle draw can leave
+            # the stale photo on the canvas for a moment (looks doubled).
+            # Force ONE synchronous draw after the fit so the first
+            # visible frame is always the final, single one.
+            try:
+                # process the pending <Configure> events FIRST - the
+                # canvas photo is only resized/replaced when the backend
+                # sees them; drawing before that can leave the stale
+                # photo (the "doubled plot on first open" look).
+                lw0 = self.canvas.get_tk_widget()
+                lw0.update_idletasks()
+                self.fig.canvas.draw()
+                if self.sim_panel is not None:
+                    sk0 = self.sim_panel.view.canvas.get_tk_widget()
+                    sk0.update_idletasks()
+                    self.sim_panel.view.fig.canvas.draw()
+            except (tk.TclError, ValueError, AttributeError):
+                pass
         except (tk.TclError, ValueError, AttributeError):
             pass
 
@@ -301,7 +661,7 @@ class ActivityCalculatorWindow:
 
     def _build_header(self) -> None:
         pal = self.pal
-        head = ttk.Frame(self.top)
+        head = ttk.Frame(self.left)
         head.pack(fill="x", padx=8, pady=(8, 2))
         ttk.Label(head, text="Nuclide:").pack(side="left")
         self.nuclide_var = tk.StringVar(value=self._initial_nuclide())
@@ -309,9 +669,11 @@ class ActivityCalculatorWindow:
         self.nuclide_box = ttk.Combobox(head, textvariable=self.nuclide_var,
                                         values=values, width=10, state="readonly")
         self.nuclide_box.pack(side="left", padx=(6, 0))
+        # 27.12.: switching the nuclide re-reads the SIM curve's lines
+        self.nuclide_box.bind("<<ComboboxSelected>>", self._nuclide_changed)
 
         # The geometry warning - the whole calculation depends on it.
-        warn = tk.Label(self.top,
+        warn = tk.Label(self.left,
                         text=("IMPORTANT: the measurement geometry must be exactly the "
                               "same as for the reference measurement (same container, "
                               "same position, same detector setup). Any other geometry "
@@ -324,11 +686,11 @@ class ActivityCalculatorWindow:
 
     def _build_reference(self, ref: dict) -> None:
         pal = self.pal
-        sec = ttk.LabelFrame(self.top, text="1 · Reference (calibration)")
+        sec = ttk.LabelFrame(self.left, text="1 · Reference (calibration)")
         sec.pack(fill="x", padx=8, pady=(4, 4))
 
         # V0.26: named reference sets - the values below are kept in one file
-        # per name (folder calculator_refs), saved/loaded/edited/deleted here.
+        # per name (folder 'Reference Points'), saved/loaded/edited/deleted here.
         name_row = ttk.Frame(sec)
         name_row.pack(fill="x", padx=8, pady=(6, 2))
         ttk.Label(name_row, text="Reference set:").pack(side="left")
@@ -371,6 +733,46 @@ class ActivityCalculatorWindow:
         for var in (self.ref_conc, self.ref_mass, self.ref_counts, self.ref_time):
             var.trace_add("write", lambda *_a: self._save_reference())
 
+        # 28.12. (Nutzer): the SIM curve belongs HERE - it is the
+        # ALTERNATIVE calibration source next to the reference point:
+        # either the reference rows above OR the loaded curve. cf_label
+        # (above) shows the calibration factor / line for the selected
+        # nuclide for BOTH sources. (Was the separate "3 - Efficiency
+        # curve" section - merged to save vertical space and because it
+        # is content-wise part of the calibration.)
+        curve_sec = ttk.LabelFrame(sec, text="Alternative source: "
+                                             "simulated curve (optional)")
+        curve_sec.pack(fill="x", padx=6, pady=(2, 6))
+        self.sim_use_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(curve_sec,
+                        text="Use the loaded curve instead of the reference "
+                             "factor",
+                        variable=self.sim_use_var,
+                        command=self._recalc).pack(anchor="w", padx=8,
+                                                   pady=(4, 0))
+        row = ttk.Frame(curve_sec)
+        row.pack(fill="x", padx=8, pady=2)
+        GNButton(row, text="Load curve file...",
+                 command=self._load_sim_curve).pack(side="left")
+        GNButton(row, text="Curve window", command=self._open_curve_win
+                 ).pack(side="left", padx=(6, 0))
+        self.sim_line_var = tk.StringVar()
+        self.sim_line_box = ttk.Combobox(row, textvariable=self.sim_line_var,
+                                         values=[], width=26,
+                                         state="readonly")
+        self.sim_line_box.pack(side="left", padx=(6, 0))
+        # 27.12.: changing the line also moves the curve window's marker
+        self.sim_line_box.bind(
+            "<<ComboboxSelected>>",
+            lambda _e: self._curve_win_refresh())
+        self.sim_info = tk.Label(curve_sec, text="", anchor="w", justify="left",
+                                 background=pal.get("panel", "#1e1e1e"),
+                                 foreground=pal.get("ok_text", "#8ec7ff"),
+                                 font=("Helvetica", 9))
+        self.sim_info.pack(anchor="w", padx=8, pady=(2, 4))
+        self.sim_curve: Optional[dict] = None
+        self._sim_lines: List[dict] = []
+
     # --- named reference sets (V0.26) ---------------------------------------
 
     def _safe_ref_name(self, raw: str) -> str:
@@ -395,20 +797,31 @@ class ActivityCalculatorWindow:
         self.ref_name_box.configure(values=self._ref_names())
 
     def _save_reference_file(self) -> None:
-        """Write the current reference values under the given file name."""
+        """Write the current reference values under the convention name
+        RefP_<name>_<YYYYMMDD_HHMMSS>.json (29.12. file-naming rule)."""
         raw = self.ref_name_var.get().strip()
+        # defensively drop an existing convention prefix so re-saving a
+        # reference that was picked from the dropdown does not double it
+        if raw.startswith("RefP_"):
+            raw = raw[len("RefP_"):]
+        # also drop a trailing timestamp (in case a full filename was picked
+        # from the dropdown) so a re-save gets a fresh stamp, not a stacked one
+        import re as _re
+        raw = _re.sub(r"_\d{8}_\d{4,6}$", "", raw).strip()
         if not raw:
             messagebox.showwarning("Reference",
                                    "Please type a file name for the reference "
                                    "first (e.g. 'Cs137_Marinelli').")
             return
-        path = self._ref_path(raw)
+        import efficiency_mc as emc
+        fname = emc.convention_filename("RefP", raw)
+        path = os.path.join(REFS_DIR, fname)
         if os.path.exists(path) and not messagebox.askyesno(
-                "Reference", f"'{os.path.basename(path)}' already exists.\nOverwrite?"):
+                "Reference", f"'{fname}' already exists.\nOverwrite?"):
             return
         try:
             os.makedirs(REFS_DIR, exist_ok=True)
-            data = {"name": os.path.basename(path)[:-5],
+            data = {"name": raw,
                     "saved": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
                     "reference": self._reference_dict()}
             with open(path, "w", encoding="utf-8") as handle:
@@ -416,11 +829,11 @@ class ActivityCalculatorWindow:
         except OSError as exc:
             messagebox.showerror("Reference", f"Could not save:\n{path}\n{exc}")
             return
-        self.ref_name_var.set(os.path.basename(path)[:-5])
-        self.last_ref_name = os.path.basename(path)[:-5]
+        self.ref_name_var.set(raw)      # keep the plain name in the field
+        self.last_ref_name = raw
         self._save_reference()          # also refresh the auto-save copy
         self._refresh_ref_list()
-        self._set_status(f"reference saved: {os.path.basename(path)}")
+        self._set_status(f"reference saved: {fname}")
 
     def _load_reference_file(self) -> None:
         """Read a saved reference set into the form."""
@@ -455,7 +868,7 @@ class ActivityCalculatorWindow:
             self._saving = False
         self.last_ref_name = os.path.basename(path)[:-5]
         self._save_reference()
-        self._recalc()
+        # 28.12.: no auto-calc - "Calculate" computes from the new values.
         self._set_status(f"reference loaded: {os.path.basename(path)}"
                          + (f"  (saved {data.get('saved', '?')})"
                             if data.get("saved") else ""))
@@ -497,7 +910,7 @@ class ActivityCalculatorWindow:
         self._set_status("new reference - fill in the values and press Save")
 
     def _build_sample(self) -> None:
-        sec = ttk.LabelFrame(self.top, text="2 · Sample")
+        sec = ttk.LabelFrame(self.left, text="2 · Sample")
         sec.pack(fill="x", padx=8, pady=4)
         self.samp_name = self._entry_row(sec, 0, "Sample name:", "", "")
         self.samp_mass = self._entry_row(sec, 1, "Net mass of sample:",
@@ -508,8 +921,8 @@ class ActivityCalculatorWindow:
                                          "s", "")
         self.samp_err = self._entry_row(sec, 4, "Uncertainty (error):",
                                         "%", "25")
-        for var in (self.samp_mass, self.samp_counts, self.samp_time, self.samp_err):
-            var.trace_add("write", lambda *_a: self._recalc())
+        # 28.12. (Nutzer): NO live recompute any more - the result is
+        # computed by the "Calculate" button in the Result box only.
 
     @staticmethod
     def _fmt(value: object) -> str:
@@ -538,7 +951,7 @@ class ActivityCalculatorWindow:
 
     def _build_result(self) -> None:
         pal = self.pal
-        sec = ttk.LabelFrame(self.top, text="Result")
+        sec = ttk.LabelFrame(self.left, text="Result")
         sec.pack(fill="x", padx=8, pady=4)
         self.res_activity = tk.Label(sec, text="", anchor="w",
                                      background=pal.get("panel", "#1e1e1e"),
@@ -549,40 +962,84 @@ class ActivityCalculatorWindow:
                                  background=pal.get("panel", "#1e1e1e"),
                                  foreground=pal.get("fg", "#f2f2f2"),
                                  font=("Helvetica", 10, "bold"))
-        self.res_conc.pack(anchor="w", padx=8, pady=(0, 6))
-
-        # V0.33: note box - the text (if not empty) goes into the PDF.
-        # V0.34: 3 -> 2 Zeilen - jeder Pixel im Fenster zaehlt, damit der
-        # Scrollbalken unten nicht aus dem Bildschirm faellt.
-        note_frame = ttk.LabelFrame(self.top, text="Note for the PDF (optional, free text)")
-        note_frame.pack(fill="x", padx=8, pady=4)
-        self.note_text = tk.Text(note_frame, height=2, wrap="word",
-                                 background=pal.get("field", "#161616"),
-                                 foreground=pal.get("fg", "#f2f2f2"),
-                                 insertbackground=pal.get("fg", "#f2f2f2"),
-                                 selectbackground=pal.get("select", "#28425c"),
-                                 relief="flat", padx=6, pady=4,
-                                 font=("Helvetica", 10))
-        self.note_text.pack(fill="x", padx=6, pady=(4, 6))
-
-        btns = ttk.Frame(self.top)
-        btns.pack(fill="x", padx=8, pady=(2, 6))
-        GNButton(btns, text="Save", command=self._save_sample).pack(side="left")
-        self.delete_button = GNButton(btns, text="Delete",
+        self.res_conc.pack(anchor="w", padx=8, pady=(0, 4))
+        # 28.12. (Nutzer): Save/Delete belong to the RESULT - they store /
+        # remove the activity-concentration POINT shown in the plot below.
+        # (They used to sit next to the note box, far from what they do.)
+        btns = ttk.Frame(sec)
+        btns.pack(fill="x", padx=8, pady=(0, 2))
+        # 28.12. (Nutzer): Calculate computes the activity concentration
+        # from Sample + Reference (reference point OR loaded SIM curve)
+        # for the nuclide selected at the top - on THIS click only.
+        GNButton(btns, text="Calculate", width=11,
+                 command=self._calculate).pack(side="left")
+        GNButton(btns, text="Save", width=8,
+                 command=self._save_sample).pack(side="left", padx=(6, 0))
+        self.delete_button = GNButton(btns, text="Delete", width=8,
                                         command=self._delete_selected)
         self.delete_button.pack(side="left", padx=(6, 0))
-        # V0.33: exports the Shift+Click-marked points (+ note) as PDF.
-        GNButton(btns, text="Save to PDF",
-                   command=self._save_pdf).pack(side="left", padx=(6, 0))
-        self.status_label = tk.Label(btns, text="", anchor="w",
-                                     background=self.pal.get("panel", "#1e1e1e"),
-                                     foreground=self.pal.get("muted", "#c0c0c0"),
-                                     font=("Helvetica", 9))
-        self.status_label.pack(side="left", padx=10)
+        # 28.12. (Nutzer): Load reads result files from the "Activity
+        # Results" folder into the Bq/kg plot (in file order).
+        GNButton(btns, text="Load", width=8,
+                 command=self._load_results).pack(side="left", padx=(6, 0))
+        btns2 = ttk.Frame(sec)
+        btns2.pack(fill="x", padx=8, pady=(0, 6))
+        tk.Label(btns2, text="Calculate computes · Save writes a result "
+                             "file + point · Delete removes the point · "
+                             "Load reads the Activity Results folder",
+                 anchor="w", background=pal.get("panel", "#1e1e1e"),
+                 foreground=pal.get("muted", "#c0c0c0"),
+                 font=("Helvetica", 8)).pack(fill="x")
+        # 28.12. (Nutzer): the fixed "Note for the PDF" box is GONE - the
+        # note now lives in a popup ("Note for PDF..." under the plot),
+        # which frees vertical space for the plot.
+        self._pdf_note = ""
+
+    def _note_popup(self) -> None:
+        """28.12. (Nutzer): free-text note for the PDF in a popup that
+        closes with OK or Cancel - replaces the fixed note box."""
+        pal = self.pal
+        top = tk.Toplevel(self.top)
+        top.title("Note for the PDF")
+        top.configure(background=pal.get("panel", "#1e1e1e"))
+        top.transient(self.top)
+        ttk.Label(top, text="Free text - written into the PDF together "
+                            "with the marked points:",
+                  anchor="w", justify="left",
+                  background=pal.get("panel", "#1e1e1e"),
+                  foreground=pal.get("fg", "#f2f2f2"),
+                  font=("Helvetica", 9)).pack(fill="x", padx=10, pady=(8, 0))
+        txt = tk.Text(top, height=6, width=64, wrap="word",
+                      background=pal.get("field", "#161616"),
+                      foreground=pal.get("fg", "#f2f2f2"),
+                      insertbackground=pal.get("fg", "#f2f2f2"),
+                      selectbackground=pal.get("select", "#28425c"),
+                      relief="flat", padx=6, pady=4,
+                      font=("Helvetica", 10))
+        txt.pack(fill="both", expand=True, padx=10, pady=6)
+        if self._pdf_note:
+            txt.insert("1.0", self._pdf_note)
+
+        def ok() -> None:
+            self._pdf_note = txt.get("1.0", "end").strip()
+            self._set_status("note saved for the PDF"
+                             if self._pdf_note else "note cleared")
+            top.destroy()
+
+        def cancel() -> None:
+            top.destroy()
+
+        row = ttk.Frame(top)
+        row.pack(fill="x", padx=10, pady=(0, 8))
+        GNButton(row, text="OK", command=ok).pack(side="left")
+        GNButton(row, text="Cancel", command=cancel).pack(side="left",
+                                                          padx=(6, 0))
+        top.protocol("WM_DELETE_WINDOW", cancel)
+        txt.focus_set()
 
     def _build_plot(self) -> None:
         pal = self.pal
-        frame = ttk.Frame(self.top)
+        frame = ttk.Frame(self.left)
         # V0.30 (Nutzer-Wunsch): der Plot sitzt ganz unten im Fenster und
         # bekommt echte Raender (subplots_adjust): unten fuer die
         # Beschriftung, oben fuer Titel + die Punkt-Annotationen.
@@ -590,7 +1047,20 @@ class ActivityCalculatorWindow:
         # Zoll - das ganze Fenster war 1046 px hoch und auf vielen
         # Bildschirmen hoeher als der nutzbare Bereich; der unternste Balken
         # fiel raus. _fit_to_screen shrumpft zusaetzlich, wenn es enger wird.
-        frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        # 28.12. (Nutzer): "Save to PDF" + the new note popup live UNDER
+        # the Bq/kg plot now (the plot keeps the freed space above).
+        pdf_row = ttk.Frame(self.left)
+        pdf_row.pack(side="bottom", fill="x", padx=8, pady=(2, 6))
+        GNButton(pdf_row, text="Save to PDF",
+                 command=self._save_pdf).pack(side="left")
+        GNButton(pdf_row, text="Note for PDF...",
+                 command=self._note_popup).pack(side="left", padx=(6, 0))
+        self.status_label = tk.Label(pdf_row, text="", anchor="w",
+                                     background=pal.get("panel", "#1e1e1e"),
+                                     foreground=pal.get("muted", "#c0c0c0"),
+                                     font=("Helvetica", 9))
+        self.status_label.pack(side="left", padx=10)
+        frame.pack(fill="both", expand=True, padx=8, pady=(0, 2))
         bg = pal.get("bg", "#101010")
         self.fig = Figure(figsize=(7.2, 3.0), dpi=100, facecolor=bg)
         self.fig.subplots_adjust(left=0.10, right=0.985, top=0.84, bottom=0.19)
@@ -636,10 +1106,33 @@ class ActivityCalculatorWindow:
         self.ax.tick_params(colors=fg)
         self.ax.xaxis.label.set_color(fg)
         self.ax.yaxis.label.set_color(fg)
-        self.ax.set_title("Saved measurements - click: load  ·  Shift+Click: "
-                          "mark for PDF (orange)", color=fg)
-        self.ax.set_xlabel("measurement (oldest -> newest)")
-        self.ax.set_ylabel("activity concentration [Bq/kg]")
+        # 28.12. (Nutzer): _fit_to_screen shrinks this plot on small
+        # screens - the long title then ran into the top edge (cut off).
+        # Short figures get a smaller title + more top/bottom room.
+        _h_in = float(self.fig.get_size_inches()[1])
+        _short = _h_in < 2.0
+        if _short:
+            # 28.12. (Nutzer): on small screens _fit_to_screen shrinks
+            # this plot - at ~1.5 in the default chrome (title 10 pt,
+            # axis labels 10 pt, annotations 7.5 pt) got cut off at all
+            # four edges. Everything scales down together instead.
+            self.fig.subplots_adjust(left=0.13, right=0.985, top=0.86,
+                                     bottom=0.21)
+            self.ax.set_title("Saved measurements - click: load  ·  "
+                              "Shift+Click: mark for PDF (orange)",
+                              color=fg, fontsize=8)
+        else:
+            self.fig.subplots_adjust(left=0.10, right=0.985, top=0.84,
+                                     bottom=0.13)
+            self.ax.set_title("Saved measurements - click: load  ·  "
+                              "Shift+Click: mark for PDF (orange)",
+                              color=fg)
+        # 28.12. (Nutzer): the "measurement (oldest -> newest)" caption
+        # UNDER the plot is REMOVED - its space goes to the plot itself
+        # (the bottom margins shrank). The x tick labels stay; the order
+        # is still oldest -> newest.
+        self.ax.set_ylabel("activity concentration [Bq/kg]",
+                           fontsize=8 if _short else 10)
         self.ax.grid(True, color=pal.get("border", "#4a4a4a"),
                      linewidth=0.5, alpha=0.4)
 
@@ -665,12 +1158,32 @@ class ActivityCalculatorWindow:
         except OSError as exc:
             self._set_status(f"could not save: {exc}")
 
+    def _primary_line_keV(self, nuc: str):
+        """29.12.: energy of the nuclide's PRIMARY gamma line (from the
+        app's COMMON_LINES table). Stored with the reference so the SIM can
+        ANCHOR the efficiency curve to it. None when the nuclide is unknown.
+        """
+        import efficiency_mc as emc
+        key = (nuc or "").strip().lower().replace(" ", "")
+        if not key:
+            return None
+        for k, lines in emc.COMMON_LINES.items():
+            if k.strip().lower().replace(" ", "") == key and lines:
+                return float(lines[0][1])
+        return None
+
     def _reference_dict(self) -> dict:
+        # 29.12. (Nutzer): nuclide + line are stored WITH the reference -
+        # the reference ROI belongs to this nuclide's line, and the SIM
+        # needs them to anchor the efficiency curve to the reference.
+        nuc = self.nuclide_var.get().strip()
         return {
             "conc_bq_kg": _num(self.ref_conc.get()),
             "mass_kg": _num(self.ref_mass.get()),
             "roi_counts": _num(self.ref_counts.get()),
             "duration_s": _num(self.ref_time.get()),
+            "nuclide": nuc,
+            "line_keV": self._primary_line_keV(nuc),
         }
 
     def _save_reference(self, *_args) -> None:
@@ -730,9 +1243,181 @@ class ActivityCalculatorWindow:
         self.nuclide_box.configure(values=values)
         if current not in values:
             self.nuclide_var.set(self._initial_nuclide())
+        # 27.12.: the SIM module no longer needs the nuclide table - the
+        # calibration curve is nuclide-independent (user 27.12.).
+
+    # --- optional SIM efficiency curve (left section, V0.29+) ---------------
+
+    def _load_sim_curve(self) -> None:
+        # 27.12. (Nutzer): curves come from / go to "Synthetic Calibration"
+        os.makedirs(SYNTH_DIR, exist_ok=True)
+        path = filedialog.askopenfilename(
+            parent=self.top, title="Load simulated efficiency curve",
+            filetypes=[("JSON", "*.json")], initialdir=SYNTH_DIR)
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Efficiency curve",
+                                 f"Could not read:\n{exc}")
+            return
+        curve = data.get("curve") if isinstance(data, dict) else None
+        if not (isinstance(curve, list) and curve):
+            messagebox.showwarning(
+                "Efficiency curve",
+                "This file has no 'curve' list - it is a setup file, not a "
+                "curve file. The efficiency curve is created by the "
+                "simulation (right section: Simulate efficiency).")
+            return
+        # 27.12.: the curve is nuclide-INDEPENDENT - the lines of the
+        # SELECTED nuclide (left dropdown) are read off it live.
+        self.sim_curve = data
+        self._rebuild_sim_lines()
+        # 28.12.: no auto-calc - the result updates on "Calculate".
+        self._set_status(f"efficiency curve loaded: "
+                         f"{os.path.basename(path)}")
+
+    def _rebuild_sim_lines(self) -> None:
+        """(Re)fill the line dropdown from the loaded curve + the selected
+        nuclide (27.12.: the curve is nuclide-independent; eps_per_decay =
+        epsilon(E) * branching is computed here, not baked into the file
+        any more)."""
+        curve = (self.sim_curve or {}).get("curve")
+        if not (isinstance(curve, list) and curve):
+            return
+        import efficiency_mc as emc
+        nuc = self.nuclide_var.get().strip().lower().replace(" ", "")
+        self._sim_lines = []
+        for key, lines in emc.COMMON_LINES.items():
+            if key.strip().lower().replace(" ", "") == nuc:
+                for nm, e, b in lines:
+                    eps = emc.interpolate_curve(curve, e)
+                    if eps > 0.0:
+                        self._sim_lines.append(
+                            {"line": nm, "E_keV": e, "branching": b,
+                             "eps_per_decay": eps * b})
+                break
+        values = [f"{float(l['E_keV']):g} keV  "
+                  f"(eps={float(l['eps_per_decay']):.4g})"
+                  for l in self._sim_lines]
+        self.sim_line_box.configure(values=values)
+        self.sim_line_var.set(values[0] if values else "")
+        self.sim_info.configure(
+            text=(f"matrix {self.sim_curve.get('matrix', '?')}   "
+                  f"({len(self._sim_lines)} line(s) for "
+                  f"{self.nuclide_var.get()})"
+                  + ("" if values else
+                     "   - no gamma lines in the table for this nuclide, "
+                     "pick another one")))
+        # 27.12.: the curve window's nuclide marker follows the selection
+        self._curve_win_refresh()
+
+    def _nuclide_changed(self, _event=None) -> None:
+        # 27.12.: switching the nuclide re-reads its lines off the loaded
+        # curve (the curve itself does not change)
+        if self.sim_curve is not None:
+            # 28.12.: lines re-read, but NO auto-calc (Calculate button)
+            self._rebuild_sim_lines()
+        # 27.12.: the curve window's dashed marker moves with the selection
+        self._curve_win_refresh()
+
+    def _open_curve_win(self) -> None:
+        """Open (or raise) the calibration-curve window - works without a
+        simulation request (user 26.12.)."""
+        if self.sim_panel is None:
+            return
+        if (not hasattr(self, "_curve_win") or self._curve_win is None
+                or not self._curve_win.top.winfo_exists()):
+            self._curve_win = ResultWindow(self.top, self.pal,
+                                           self.sim_panel)
+        else:
+            self._curve_win.top.lift()
+
+    def _nuclide_mark(self) -> Optional[Tuple[str, float]]:
+        """(nuclide, E_keV) for the curve window's dashed vertical marker
+        (user 27.12.: "a vertical line to the nuclide set at the top left,
+        annotated the way the app annotates - dashed line + horizontal
+        label"). The line shown is the one currently used in section 3;
+        without a loaded curve it falls back to the nuclide's first gamma
+        line, so the marker also works before the first simulation."""
+        nuc = self.nuclide_var.get().strip()
+        if not nuc:
+            return None
+        line = self._sim_line_selected()
+        if line is not None:
+            return (nuc, float(line["E_keV"]))
+        import efficiency_mc as emc
+        key = nuc.lower().replace(" ", "")
+        for k, lines in emc.COMMON_LINES.items():
+            if k.strip().lower().replace(" ", "") == key:
+                if lines:
+                    return (nuc, float(lines[0][1]))
+                break
+        return None
+
+    def _curve_win_refresh(self) -> None:
+        """Repaint the curve window IF it is open (the nuclide marker
+        follows the top-left selection)."""
+        w = getattr(self, "_curve_win", None)
+        if w is not None:
+            try:
+                if w.top.winfo_exists():
+                    w._redraw()
+            except Exception:
+                pass
+
+    def _sim_line_selected(self) -> Optional[dict]:
+        if not self._sim_lines:
+            return None
+        cur = self.sim_line_var.get()
+        for l, v in zip(self._sim_lines,
+                        self.sim_line_box.cget("values")):
+            if v == cur:
+                return l
+        return self._sim_lines[0]
+
+    def _sim_result(self) -> Optional[Tuple[float, float, float, dict]]:
+        """(activity Bq, conc Bq/kg, dconc Bq/kg, line) via the loaded curve.
+
+        Multi-line nuclides: the line dropdown selects which peak is used;
+        each line gives its own activity (a weighted mean over lines can be
+        added later)."""
+        if not (self.sim_use_var.get() and self.sim_curve):
+            return None
+        line = self._sim_line_selected()
+        counts = _num(self.samp_counts.get())
+        t = _num(self.samp_time.get())
+        mass = _num(self.samp_mass.get())
+        err = _num(self.samp_err.get())
+        if not line or None in (counts, t, mass, err) or t <= 0 or mass <= 0:
+            return None
+        eps = float(line["eps_per_decay"])
+        if eps <= 0:
+            return None
+        activity = counts / t / eps        # eps = counts per decay (line)
+        conc = activity / mass
+        return activity, conc, conc * err / 100.0, line
 
     def _recalc(self) -> None:
         """Live update of CF + result labels (no history change)."""
+        # SIM curve takes precedence when enabled (user 26.12.)
+        sim = self._sim_result()
+        if sim is not None:
+            activity, conc, d, line = sim
+            err = _num(self.samp_err.get()) or 0.0
+            self.cf_label.configure(
+                text=(f"Calibration from SIM curve, line "
+                      f"{float(line['E_keV']):g} keV  "
+                      f"(eps = {float(line['eps_per_decay']):.4g})"))
+            self.res_activity.configure(
+                text=f"Activity of sample (SIM):  A = {activity:,.2f} Bq")
+            self.res_conc.configure(
+                text=(f"Activity concentration (SIM):  C = {conc:,.2f} Bq/kg  "
+                      f"(±{err:g} %:  {conc - d:,.2f}  to  {conc + d:,.2f} "
+                      f"Bq/kg)"))
+            return
         cf = self._calibration_factor()
         if cf is None:
             self.cf_label.configure(
@@ -753,9 +1438,69 @@ class ActivityCalculatorWindow:
             text=(f"Activity concentration:  C = {conc:,.2f} Bq/kg   "
                   f"(±{err:g} %:  {conc - d:,.2f}  to  {conc + d:,.2f} Bq/kg)"))
 
+    def _calculate(self) -> None:
+        """28.12. (Nutzer): the single place where the activity
+        concentration is computed - from Sample + Reference (reference
+        point OR the loaded simulated curve) for the nuclide selected at
+        the top. Nothing recomputes on its own any more."""
+        self._recalc()
+        self._set_status("calculated")
+
+    def _load_results(self) -> None:
+        """28.12. (Nutzer): Load result files from the "Activity Results"
+        folder; they are appended to the Bq/kg plot in file order."""
+        os.makedirs(ACTIVITY_DIR, exist_ok=True)
+        paths = filedialog.askopenfilenames(
+            parent=self.top, title="Load activity results (Activity "
+                                   "Results folder)",
+            initialdir=ACTIVITY_DIR, filetypes=[("JSON", "*.json")])
+        if not paths:
+            return
+        n = 0
+        for path in sorted(paths):
+            try:
+                with open(path, "r", encoding="utf-8") as handle:
+                    data = json.load(handle)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict) or "conc" not in data:
+                continue
+            entry = {
+                "date": str(data.get("date", "")),
+                "name": str(data.get("name", "?")),
+                "nuclide": str(data.get("nuclide", "?")),
+                "mass_kg": data.get("mass_kg"),
+                "roi_counts": data.get("roi_counts"),
+                "duration_s": data.get("duration_s"),
+                "err_pct": data.get("err_pct"),
+                "cf": data.get("cf"),
+                "activity_bq": data.get("activity_bq"),
+                "conc": float(data.get("conc", 0.0)),
+                "dconc": float(data.get("dconc", 0.0)),
+                "sim": bool(data.get("sim", False)),
+                "sim_line_keV": data.get("sim_line_keV"),
+            }
+            self.history.append(entry)
+            n += 1
+        if n:
+            self.selected = len(self.history) - 1
+            self._refresh_plot()
+            if len(self.history) > POINTS_VISIBLE:
+                self._on_hscroll("moveto", 1.0)
+        self._set_status(f"loaded {n} result(s) from Activity Results")
+
     def _save_sample(self) -> None:
         vals = self._sample_values()
-        if vals is None:
+        sim = self._sim_result()
+        # SIM curve wins when enabled (same precedence as _recalc)
+        if sim is not None:
+            activity, conc, d, line = sim
+            err = _num(self.samp_err.get()) or 0.0
+            _cf = None
+        elif vals is not None:
+            _cf, activity, conc, d, err = vals
+            line = None
+        else:
             messagebox.showwarning(
                 "Activity calculator",
                 "Sample data incomplete or invalid:\n"
@@ -764,10 +1509,26 @@ class ActivityCalculatorWindow:
                 "uncertainty in %\n\n"
                 "ROI counts are net counts (background subtracted).")
             return
-        if self._calibration_factor() is None:
-            return
-        _cf, activity, conc, d, err = vals
         name = self.samp_name.get().strip() or "Sample"
+        if line is not None:
+            name += "_SIM"     # user rule: synthetic calibration -> "_SIM"
+        # 29.12. (Nutzer): file-naming convention - the app builds
+        # ActR_<name>_<YYYYMMDD_HHMMSS>.json; the dialog only asks for the
+        # middle part (sample name + nuclide), the folder is fixed.
+        os.makedirs(ACTIVITY_DIR, exist_ok=True)
+        import efficiency_mc as emc
+        _hint = "%s_%s" % (name, self.nuclide_var.get().strip() or "nuc")
+        path = filedialog.asksaveasfilename(
+            parent=self.top, title="Save activity result",
+            initialdir=ACTIVITY_DIR, defaultextension=".json",
+            filetypes=[("JSON", "*.json")],
+            initialfile="%s.json" % _hint)
+        if not path:
+            return
+        _stem = os.path.splitext(os.path.basename(path))[0]
+        if _stem.startswith("ActR_"):
+            _stem = _stem[len("ActR_"):]
+        path = os.path.join(ACTIVITY_DIR, emc.convention_filename("ActR", _stem))
         entry = {
             "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
             "name": name,
@@ -780,7 +1541,29 @@ class ActivityCalculatorWindow:
             "activity_bq": activity,
             "conc": conc,
             "dconc": d,
+            "sim": line is not None,
+            "sim_line_keV": (float(line["E_keV"]) if line else None),
         }
+        # the result file in "Activity Results" (values + source)
+        data = dict(entry)
+        data["sample"] = {
+            "mass_kg": _num(self.samp_mass.get()),
+            "roi_counts": _num(self.samp_counts.get()),
+            "duration_s": _num(self.samp_time.get()),
+            "err_pct": err,
+        }
+        data["source"] = (("SIM curve" + (f", line {float(line['E_keV']):g} keV"
+                                          if line else ""))
+                          if sim is not None
+                          else f"reference: "
+                               f"{self.ref_name_var.get().strip() or '?'}")
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=1)
+        except OSError as exc:
+            messagebox.showerror("Save activity result",
+                                 f"Could not write:\n{exc}")
+            return
         self.history.append(entry)
         self.selected = len(self.history) - 1
         self._write_data()
@@ -790,7 +1573,8 @@ class ActivityCalculatorWindow:
         # Canvas-Scrollbalkens mit (set() allein zeichnet nur den Daumen).
         if len(self.history) > POINTS_VISIBLE:
             self._on_hscroll("moveto", 1.0)
-        self._set_status(f"saved: {entry['date']}  {name}  {entry['nuclide']}")
+        self._set_status(f"saved: {os.path.basename(path)}  "
+                         f"{entry['date']}  {name}  {entry['nuclide']}")
 
     def _delete_selected(self) -> None:
         if self.selected is None or not (0 <= self.selected < len(self.history)):
@@ -828,7 +1612,7 @@ class ActivityCalculatorWindow:
                 "Shift+Click a point in the plot to mark it (it turns "
                 "orange), then press 'Save to PDF'.")
             return
-        note = self.note_text.get("1.0", "end").strip()
+        note = self._pdf_note
         mode = str(self.get_mode())
         if mode not in PDF_MODE_STYLES:
             mode = "light"
@@ -913,8 +1697,26 @@ class ActivityCalculatorWindow:
         except (OSError, ValueError) as exc:
             messagebox.showerror("Save to PDF", f"Could not write:\n{path}\n{exc}")
             return
+        # 28.12. (Nutzer): the saved report opens right away.
+        self._open_pdf(path)
         self._set_status(f"PDF written: {os.path.basename(path)} "
                          f"({len(entries)} marked point(s), mode {mode})")
+
+    def _open_pdf(self, path: str) -> None:
+        """28.12. (Nutzer): open the freshly saved PDF with the system
+        viewer (macOS: open, Windows: startfile, Linux: xdg-open). A
+        failing open never blocks the calculator - the file exists."""
+        try:
+            if sys.platform == "darwin":
+                import subprocess
+                subprocess.Popen(["open", path])
+            elif sys.platform.startswith("win"):
+                os.startfile(path)          # type: ignore[attr-defined]
+            else:
+                import subprocess
+                subprocess.Popen(["xdg-open", path])
+        except Exception:
+            pass
 
     def _load_entry(self, index: int) -> None:
         """Click on a plot point: its values go back into the form."""
@@ -932,7 +1734,8 @@ class ActivityCalculatorWindow:
             values = list(self.nuclide_box.cget("values"))
             if nu in values:
                 self.nuclide_var.set(nu)
-        self._recalc()
+        # 28.12.: the point's values land in the form, but the result
+        # updates on "Calculate" only.
         self._refresh_plot()
         self._set_status(f"loaded: {entry.get('name', '?')} "
                          f"({entry.get('date', '?')}) - Save adds it as a new measurement")
@@ -959,6 +1762,7 @@ class ActivityCalculatorWindow:
     def _refresh_plot(self) -> None:
         self.ax.clear()
         self._style_axes()
+        _h_in = float(self.fig.get_size_inches()[1])
         n = len(self.history)
         if n == 0:
             self.ax.text(0.5, 0.5, "no saved measurements yet",
@@ -998,16 +1802,17 @@ class ActivityCalculatorWindow:
                 y = ys[i] + ds[i]
                 self.ax.annotate(label, (xs[i], y),
                                  textcoords="offset points",
-                                 xytext=(0, 12),
+                                 xytext=(0, 6 if _h_in < 2.0 else 12),
                                  ha="center", va="bottom",
-                                 fontsize=7.5,
+                                 fontsize=7.0 if _h_in < 2.0 else 7.5,
                                  color=self.pal.get("fg", "#f2f2f2"))
             all_y = [v for pair in zip(ys, ds) for v in (pair[0] - pair[1],
                                                           pair[0] + pair[1])]
             span = max(all_y) - min(all_y)
             # unten knapp (nur Fehlerbalken), oben gross (Annotationen)
+            _pad_top = 0.18 if _h_in < 2.0 else 0.30
             self.ax.set_ylim(min(all_y) - max(1.0, span * 0.10),
-                             max(all_y) + max(2.0, span * 0.30))
+                             max(all_y) + max(2.0, span * _pad_top))
             # V0.33: Shift+Click-marked points in their own colour, on top of
             # the normal drawing (error bars + markers re-drawn in MARK_COLOR).
             mk = [i for i in self.marked if 0 <= i < n]

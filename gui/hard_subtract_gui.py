@@ -95,7 +95,7 @@ GITHUB_URL = "https://github.com/SNE-OPEN-LAB/Gamma-Ninja"
 # next number: 0.1 -> 0.2 -> 0.3 ... (a bigger change bumps the whole number).
 # The matching note for each number is kept in the development diary
 # (App_Hinweise.txt, German), which stays out of this repository.
-APP_VERSION = "0.28"
+APP_VERSION = "0.31"
 APP_VERSION_LABEL = f"V{APP_VERSION}"
 
 # Quality of the page preview inside the window. The pages are exported clearly
@@ -3595,6 +3595,18 @@ class InteractiveModeWindow:
         self._pan = None
         self._cross: List[int] = []
         self._mark_items: Dict[int, Dict[str, object]] = {}
+        # 29.12. (Nutzer-Wunsch): "Compton lines"-Werkzeug fuer das interaktive
+        # Fenster. Zwei per Klick gesetzte gestrichelte Senkrechte (links =
+        # Backscatter Peak, rechts = Compton Edge), dazwischen die Flaeche
+        # unter der Kurve gefuellt + schraffiert = "Compton Continuum".
+        # Gespeichert pro Spektrum in self._spectra[key]["compton"] =
+        # {"x0": .., "x1": ..}; _compton_pending = gerade geklickte Energien;
+        # _compton_lbl = Label-Anker (setzt _compton_draw_fill).
+        self._compton_tool = False
+        self._compton_pending: List[float] = []
+        self._compton_btn = None
+        self._compton_clear_btn = None
+        self._compton_lbl = None
 
         self.top = tk.Toplevel(gui.root)
         # 22.12. (Nutzer-Wunsch): Die GUI ist in allen Modus dunkel - eigene
@@ -3675,6 +3687,16 @@ class InteractiveModeWindow:
             bar2, self._on_spectrum_selected, self._spectrum_items,
             bg=_pp0["box"], fg=_pp0["fg"])
         self._spectrum_selector.pack(side="left", padx=(8, 0))
+        # 29.12. (Nutzer-Wunsch): "Compton lines"-Werkzeug - wirkt auf das
+        # AKTIVE Spektrum, zwei gestrichelte Linien per Klick setzen.
+        self._compton_btn = GNButton(bar2, text="Compton lines", width=13,
+                                     command=self._toggle_compton_tool)
+        self._compton_btn.pack(side="left", padx=(8, 0))
+        # 29.12. (Nutzer-Wunsch): "Clear Compton" - loescht Linien +
+        # schraffierte Flaeche wieder fuer das AKTIVE Spektrum.
+        self._compton_clear_btn = GNButton(
+            bar2, text="Clear Compton", width=13, command=self._clear_compton)
+        self._compton_clear_btn.pack(side="left", padx=(8, 0))
         # 24.12.2026 (Nutzer-Wunsch): "Stretch"-Slider - visueller Gain NUR im
         # interaktiven Fenster. Nichtlinearer Lift: kleine Signale werden
         # sichtbar groesser, grosse bleiben oben; die Y-Achsen-Teilstriche
@@ -4320,6 +4342,221 @@ class InteractiveModeWindow:
 
     # --- 25.12.2026 (Nutzer-Wunsch): Spektrum-Dropdown / aktives Spektrum --
 
+    # --- 29.12. (Nutzer-Wunsch): "Compton lines"-Werkzeug ------------------
+    # Zwei per Klick gesetzte gestrichelte Senkrechte (links = Backscatter
+    # Peak, rechts = Compton Edge), dazwischen die Flaeche unter der Kurve
+    # gefuellt + schraffiert = "Compton Continuum". Optik angelehnt ans
+    # manuelle Overlay; pro Spektrum in _spectra[key]["compton"] gespeichert
+    # und auf die Spektrum-Seiten des interaktiven PDFs gegeben.
+    _COMPTON_COLOR = "#17becf"          # wie im manuellen Overlay
+
+    @staticmethod
+    def _compton_fill_color(bg: str) -> str:
+        """Zurueckhaltende Compton-Flaeche: ~22 % #17becf ueber dem Canvas-
+        Hintergrund (Tk-Canvas kennt kein Alpha; im Overlay alpha=0.15)."""
+        def _rgb(h):
+            h = (h or "#0a0a0a").lstrip("#")
+            if len(h) == 3:
+                h = "".join(ch * 2 for ch in h)
+            try:
+                return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            except ValueError:
+                return (10, 10, 10)
+        r1, g1, b1 = _rgb("#17becf")
+        r2, g2, b2 = _rgb(bg)
+        t = 0.22
+        return "#%02x%02x%02x" % (int(r1 * t + r2 * (1 - t)),
+                                  int(g1 * t + g2 * (1 - t)),
+                                  int(b1 * t + b2 * (1 - t)))
+
+    def _compton_entry(self) -> Optional[Dict[str, float]]:
+        """Gespeicherter Compton-Bereich des AKTIVEN Spektrums (oder None)."""
+        ent = self._spectra.get(self._active_key)
+        if not ent:
+            return None
+        cp = ent.get("compton")
+        if isinstance(cp, dict) and cp.get("x0") is not None \
+                and cp.get("x1") is not None:
+            return {"x0": float(cp["x0"]), "x1": float(cp["x1"])}
+        return None
+
+    def _compton_paint(self) -> None:
+        """Menueband-Button: Aktiv-Hervorhebung (cyan), solange das Werkzeug
+        scharf ist."""
+        b = self._compton_btn
+        if b is None:
+            return
+        try:
+            if self._compton_tool:
+                b._FACE = "#155e6b"            # dunkles Cyan = aktiv
+                b._BORDER = self._COMPTON_COLOR
+            else:
+                b._FACE = "#3a3a3a"
+                b._BORDER = "#6a6a6a"
+            b._draw()
+        except Exception:
+            pass
+
+    def _toggle_compton_tool(self) -> None:
+        self._compton_tool = not self._compton_tool
+        self._compton_pending = []
+        self._compton_paint()
+        try:
+            self.gui.status_var.set(
+                "Compton lines: click the spectrum twice - left = Backscatter, "
+                "right = Compton edge" if self._compton_tool
+                else "Compton lines tool off")
+        except tk.TclError:
+            pass
+        self.redraw()
+
+    def _clear_compton(self) -> None:
+        """29.12. (Nutzer-Wunsch): "Clear Compton" - loescht Linien +
+        schraffierte Flaeche des AKTIVEN Spektrums; das Werkzeug geht dabei
+        ebenfalls aus. Der PDF-Spec haengt danach nicht mehr am Spektrum."""
+        ent = self._spectra.get(self._active_key)
+        had = bool(ent and isinstance(ent.get("compton"), dict))
+        if ent is not None:
+            ent.pop("compton", None)
+        self._compton_pending = []
+        self._compton_lbl = None
+        self._compton_tool = False
+        self._compton_paint()
+        try:
+            self.gui.status_var.set(
+                "Compton lines cleared" if had
+                else "No Compton lines for this spectrum")
+        except tk.TclError:
+            pass
+        self.redraw()
+
+    def _compton_place(self, px: float) -> None:
+        """Klick bei scharfem Werkzeug: 1. / 2. Linie setzen. Nach der zweiten
+        wird gespeichert (links = Backscatter, rechts = Compton-Kante) und das
+        Werkzeug wieder ausgeschaltet."""
+        e = self._px_to_x(px)
+        if not (self.x0 <= e <= self.x1):
+            return
+        self._compton_pending.append(e)
+        if len(self._compton_pending) >= 2:
+            a, b = sorted(self._compton_pending[:2])
+            ent = self._spectra.get(self._active_key)
+            if ent is not None:
+                ent["compton"] = {"x0": float(a), "x1": float(b)}
+            self._compton_pending = []
+            self._compton_tool = False
+            self._compton_paint()
+            self.gui.status_var.set(
+                f"Compton lines set: Backscatter {a:.1f} keV, "
+                f"Compton edge {b:.1f} keV")
+        else:
+            self.gui.status_var.set(
+                "Compton lines: 1st line set - now click the 2nd one")
+        self.redraw()
+
+    def _compton_draw_fill(self) -> None:
+        """Gefuellte + schraffierte Flaeche unter der Kurve (VOR der Kurve
+        gezeichnet, damit die Kurve oben liegt wie im Overlay)."""
+        self._compton_lbl = None
+        cp = self._compton_entry()
+        if cp is None:
+            return
+        c = self.canvas
+        X, Y = self._X, self._Y
+        if X is None or Y is None:
+            return
+        vx0, vx1 = self.x0, self.x1
+        if cp["x1"] < vx0 or cp["x0"] > vx1:
+            return
+        pxL, pxR = X(max(cp["x0"], vx0)), X(min(cp["x1"], vx1))
+        if pxR - pxL < 2:
+            return
+        ybot = Y(0.0)
+        n = 90
+        cols = []
+        for i in range(n + 1):
+            px = pxL + (pxR - pxL) * i / n
+            cols.append((px, Y(self._value_at(self._px_to_x(px)))))
+        poly = [pxL, ybot]
+        for px, py in cols:
+            poly.extend((px, py))
+        poly.extend((pxR, ybot))
+        try:
+            c.create_polygon(poly, fill=self._compton_fill_color(
+                str(c.cget("bg"))), outline="")
+        except tk.TclError:
+            return
+        # Schraffur: 45-Grad-Linien (px + py = const), auf die Flaeche unter
+        # der Kurve begrenzt (wie das "///"-Hatch im Overlay).
+        col = self._COMPTON_COLOR
+        cc = min(px + py for px, py in cols)
+        while cc <= pxR + ybot:
+            run: List[Tuple[float, float]] = []
+            for px, cpy in cols:
+                py = cc - px
+                if cpy - 0.6 <= py <= ybot + 0.6:
+                    run.append((px, py))
+                else:
+                    if len(run) >= 2:
+                        c.create_line(run[0][0], run[0][1],
+                                      run[-1][0], run[-1][1], fill=col, width=1)
+                    run = []
+            if len(run) >= 2:
+                c.create_line(run[0][0], run[0][1],
+                              run[-1][0], run[-1][1], fill=col, width=1)
+            cc += 10.0
+        # Label-Anker "Compton Continuum": Mitte des Bands, halbhoch zwischen
+        # Kurve und Boden (gesetzt in _compton_draw_lines, ueber der Kurve).
+        mids = sorted(py for _px, py in cols)
+        self._compton_lbl = (0.5 * (pxL + pxR),
+                             0.5 * (mids[len(mids) // 2] + ybot))
+
+    def _compton_draw_lines(self) -> None:
+        """Die beiden gestrichelten Linien + Labels + Vorschau-Linie des
+        gerade geklickten 1. Lines (NACH der Kurve, damit sie oben liegen)."""
+        c = self.canvas
+        X, Y = self._X, self._Y
+        if X is None or Y is None:
+            return
+        col = self._COMPTON_COLOR
+        H = max(240, int(c.winfo_height()))
+        top, bot = 26, H - 44
+        cp = self._compton_entry()
+        if cp is not None:
+            W = max(320, int(c.winfo_width()))
+            ml, mr = 64, 16
+            # Labels bei ~2/3 der Fensterhoehe (oben kollidierte es mit der
+            # Legende) + horizontale Leader-Linie an der gestrichelten Linie
+            # (aehnlich dem PDF-Label); zeigen nach aussen, an den Raendern
+            # nach innen geklappt.
+            y_lab = min(max((2.0 / 3.0) * H, top + 12.0), bot - 12.0)
+            for _i, (e, lab) in enumerate(((cp["x0"], "Backscatter Peak"),
+                                           (cp["x1"], "Compton Edge"))):
+                if not (self.x0 - 1e-9 <= e <= self.x1 + 1e-9):
+                    continue
+                px = X(e)
+                c.create_line(px, top, px, bot, fill=col, width=1, dash=(5, 3))
+                if _i == 0:
+                    side = -1 if px > ml + 95 else 1
+                else:
+                    side = 1 if px < W - mr - 95 else -1
+                lx2 = px + side * 15.0
+                c.create_line(px, y_lab, lx2, y_lab, fill=col, width=1)
+                c.create_text(lx2 + side * 3.0, y_lab, text=lab, fill=col,
+                              anchor=("e" if side < 0 else "w"),
+                              font=("Helvetica", 8, "bold"))
+            if self._compton_lbl is not None:
+                lx, ly = self._compton_lbl
+                c.create_text(lx, max(top + 26.0, ly), text="Compton Continuum",
+                              fill=col, anchor="center",
+                              font=("Helvetica", 8, "bold"))
+        if self._compton_tool:
+            for e in self._compton_pending:
+                if not (self.x0 - 1e-9 <= e <= self.x1 + 1e-9):
+                    continue
+                px = X(e)
+                c.create_line(px, top, px, bot, fill=col, width=1, dash=(2, 3))
+
     def _spectrum_items(self) -> List[Tuple[str, str, str, bool]]:
         """Dropdown-Inhalt: (key, Label, Farbe, aktiv) je geladenem Spektrum -
         INPUT zuerst, dann die historischen in Lader-Reihenfolge."""
@@ -4363,6 +4600,9 @@ class InteractiveModeWindow:
             return
         self._sync_active()
         self._active_key = key
+        # 29.12.: eine noch ausstehende Compton-Linie (Werkzeug scharf, erst
+        # 1 Klick) gehoert nicht zum neuen Spektrum - verwerfen.
+        self._compton_pending = []
         self.energies = list(ent["e"])            # type: ignore
         self.nets = list(ent["ys"])               # type: ignore
         self.disp = list(ent["disp_ys"])          # type: ignore
@@ -4485,12 +4725,21 @@ class InteractiveModeWindow:
                 return step
         return self._nice_step(top / 5.0)
 
-    def _y_bounds(self) -> Tuple[float, float]:
-        lo, hi = self.x0, self.x1
+    def _visible_extents(self, lo: float, hi: float) -> Tuple[float, float]:
+        """(top, bot) counts of ALL drawn series inside the energy window
+        [lo, hi] - the SAME set the drawing uses: the active spectrum
+        (corrected/disp), the raw Sample/Background pair (when shown) and
+        every other loaded spectrum entry (own calibration, decimated like
+        the drawing). Basis for the auto y-fit (_y_bounds) AND for the pan
+        "pull peaks back" rule (_pan_move): both must look at the same
+        series, otherwise extra spectra (background, historic) can be drawn
+        outside the plot box. Bug-Fix 28.12.2026 (Nutzer): the pan rule
+        only saw the active spectrum, so a loaded background or historic
+        spectrum could stick out of the box while panning."""
         top = 1.0
         # 25.12.2026 (Bug-Fix): auch das MINIMUM beachten - bei abgeschalteter
         # "Clip negatives"-Checkbox sind negative Netto-Werte erlaubt und
-       # muessen unter die Null in den Blickbereich (vorher: Untergrenze hart
+        # muessen unter die Null in den Blickbereich (vorher: Untergrenze hart
         # 0.0, Negative liefen ausserhalb der Achse).
         bot = 0.0
         for e, v in zip(self.corrected, self.disp):
@@ -4501,8 +4750,6 @@ class InteractiveModeWindow:
                     bot = v
         # 25.12.2026: laeuft die Sample-/Background-Einblendung, auch deren
         # Werte in den Bereich einbeziehen (sonst liefen sie ausserhalb).
-        # Im Modus "Evaluate only historic data" wird INPUT ignoriert - dann
-        # wird die Einblendung nicht gezeichnet und muss auch nicht mit zaehlen.
         if self._rp:
             re_, rs_, rb_ = self._rp
             for e, v in zip(re_, rs_):
@@ -4531,6 +4778,13 @@ class InteractiveModeWindow:
                         top = v
                     if v < bot:
                         bot = v
+        return top, bot
+
+    def _y_bounds(self) -> Tuple[float, float]:
+        # 28.12.2026 (Bug-Fix): die Bereichssuche liegt jetzt in
+        # _visible_extents - dieselben Reihen wie die Zeichnung, damit
+        # Auto-Fit UND Pan-Regel ("Peaks zurueckholen") nie auseinanderlaufen.
+        top, bot = self._visible_extents(self.x0, self.x1)
         self._ytop = top
         if self.manual_y:
             return self.y0, self.y1
@@ -4731,6 +4985,10 @@ class InteractiveModeWindow:
                 if len(rpts) >= 4:
                     c.create_line(*rpts, fill=col, width=1)
 
+        # 29.12. (Nutzer-Wunsch): Compton-Flaeche (gefuellt + schraffiert)
+        # UNTER den Kurven gezeichnet (wie im manuellen Overlay).
+        self._compton_draw_fill()
+
         # 25.12.2026 (Spektrum-Modell): ALLE geladenen Spektren als Kurven in
         # ihrer eigenen Farbe zeichnen - jedes auf seiner eigenen
         # kalibrierten Achse, geglaettet wie disp_ys. Das aktive Spektrum
@@ -4754,6 +5012,9 @@ class InteractiveModeWindow:
                 pts.extend((X(e), Y(_cd[i])))
             if len(pts) >= 4:
                 c.create_line(*pts, fill=_col, width=1)
+
+        # 29.12. (Nutzer-Wunsch): Compton-Linien + Labels UEBER den Kurven.
+        self._compton_draw_lines()
 
         # 25.12.2026: kleine Legende oben rechts (je eine Zeile pro Eintrag):
         # alle geladenen Spektren (Farbe + Name, das aktive mit "*"), dazu
@@ -5030,6 +5291,12 @@ class InteractiveModeWindow:
     def _on_click(self, ev) -> None:
         if self._X is None:
             return
+        # 29.12. (Nutzer-Wunsch): Compton-Werkzeug scharf -> dieser Klick
+        # setzt eine der beiden gestrichelten Linien; die normale
+        # Mark-/Auswahl-Logik bleibt in diesem Modus unberuehrt.
+        if self._compton_tool:
+            self._compton_place(ev.x)
+            return
         # Press-Handler: auf Marke = Drag-Griff (Verschieben), auf freier
         # Flaeche = Armierung fuer das Auswahl-Rechteck (Drag > 5 px).
         m0 = self._mark_hit_xy(ev.x, ev.y)
@@ -5180,15 +5447,12 @@ class InteractiveModeWindow:
         # erweitert, dass es sichtbar bleibt ("Peaks zurueckholen"). X-Pan
         # bleibt frei; die Y-Erweiterung greift nur, wenn sonst etwas
         # abgeschnitten waere.
-        lo, hi = self.x0, self.x1
-        top = 1.0
-        bot = 0.0
-        for e, v in zip(self.corrected, self.disp):
-            if lo <= e <= hi:
-                if v > top:
-                    top = v
-                if v < bot:
-                    bot = v
+        # Bug-Fix 28.12.2026 (Nutzer): die Pruefung sieht jetzt ALLE
+        # gezeichneten Reihen (aktives Spektrum + Sample-/Background-
+        # Einblendung + geladene Zusatz-/Historische-Spektren) - vorher
+        # zaehlte nur das aktive Spektrum; ein geladener Hintergrund oder
+        # ein anderes Spektrum konnte beim Pan ueber die Box hinausragen.
+        top, bot = self._visible_extents(self.x0, self.x1)
         if self.log_y:
             t = max(1.0, self._ysym(top))
             self.y1 = max(self.y1, t + max(0.35, 0.12 * t))
@@ -6539,6 +6803,10 @@ class InteractiveModeWindow:
                        "calibrate": bool(m.get("calibrate")),
                        "roi_mode": bool(m.get("roi_mode"))}
                       for m in self.marks],
+            # 29.12. (Nutzer-Wunsch): Compton-Linien des AKTIVEN Spektrums
+            # ({"x0","x1"} oder None) - die Engine zeichnet Backscatter-Peak /
+            # Compton-Kante + schraffiertes Continuum auf die Spektrum-Seiten.
+            "compton": self._compton_entry(),
         }
 
     def _save_history_entry(self) -> None:

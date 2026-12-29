@@ -10,7 +10,7 @@ get several PDF pages as the result.
 > semiconductor spectra will produce unreliable peak counts and nuclide
 > assignments.
 
-**Version V0.29** (26.12.2026) · Author: SNE-OPEN LAB · Interface and engine
+**Version V0.31** (28.12.2026) · Author: SNE-OPEN LAB · Interface and engine
 work: QWEN3.8 FlashNext & QWEN4 35B · Code checked for third-party content (SBOM) by SCANOSS.
 
 AI ASSISTED ENGINEERING:
@@ -158,6 +158,13 @@ Start_Gamma_Ninja.bat       double-click start, Windows
 requirements.txt  LICENSE   install list, license
 ```
 
+Your saved data lives in `Reference Points/`, `Synthetic Calibration/`,
+`Setup Files/`, `Activity Results/` and `Net Spectra History/` (created
+on first use). Saved data files follow the naming convention
+`<Prefix>_<your name>_<date_time>.json` - RefP_ / SynCal_ / Setup_ /
+ActR_ mark the folder, the app builds the name, you only type the
+middle.
+
 ## Menus and settings in short
 
 1 spectra in `INPUT` (all modes) · 2 decay chain (overlay + calibration) -
@@ -202,7 +209,10 @@ and the app writes a report of what you found.
    **only in the linear view** and switches itself off when "Log y-axis" is
    on. It is **display-only** - it never touches the data, the peak search,
    the statistics or the PDF export, and the counts axis rescales with it
-   (the ticks move but always keep their true counts).
+   (the ticks move but always keep their true counts). While panning, no
+   curve ever leaves the plot box: the y-limits always cover EVERY loaded
+   spectrum - sample, background and the historic overlays too - so
+   nothing sticks out of the view.
 2. **Hover** - a small info box follows the cursor: the energy at the cursor
    and the likely nuclides with a score 0-100. A member of a decay chain is
    named as such (e.g. Pb212 shows [thorium series]); while you hover such a
@@ -268,6 +278,13 @@ and the app writes a report of what you found.
    zoom, log) - the two options are mutually exclusive. Spectra without a
    calibration stay on the raw axis, and no two spectra ever share the
    same line colour.
+
+The **'Compton lines'** button (menu bar, second row) lets you annotate the
+Compton pattern by hand as well: switch it on, click the spectrum twice to
+drop two dashed lines - left = 'Backscatter Peak', right = 'Compton Edge';
+the area between them is filled + hatched = 'Compton Continuum' (like the
+manual overlay). Saved per spectrum and included in the report PDF's
+spectrum pages; switch the tool on again to re-place the lines.
 
 The window's own "Smooth" box (top bar, same list as section 4) and the
 "PDF-preferences" button (plot ranges, log views, decay schemes)
@@ -386,6 +403,8 @@ concentration (Bq/kg). Open it with the
 **Calculator** button in the top-right row of the window, or via File →
 "Activity calculator (Bq/kg)".
 
+**Left side - Bq/kg by comparison with a reference measurement**
+
 <img src="assets/Eight.png" alt="Gamma Ninja GUI" width="60%">
 
 - **Reference (saved automatically):** activity concentration (Bq/kg),
@@ -401,9 +420,49 @@ concentration (Bq/kg). Open it with the
   with name, nuclide and date - at most 5 points at a time, the rest via
   the scroll bar. Click a point to load its values back into the form;
   **Shift+Click** marks a point (orange).
+- **Calculate / Save / Load results:** the activity is computed by an
+  explicit **'Calculate'** click; **'Save'** writes the values into a
+  named file in the `Activity Results` folder, **'Load'** reads them
+  back into the plot.
 - **Save to PDF:** exports the marked points (in their own colour) plus
   an optional free-text note, in the window's display mode (light / dark
   / matrix).
+
+**Right side - Efficiency SIM (Monte Carlo), the alternative calibration**
+
+<img src="assets/Nine.png" alt="Gamma Ninja GUI" width="60%">
+
+- **Setup sketch:** your set-up drawn as a 2.5D cutaway - crystal,
+  Marinelli beaker, shield castle (walls / floor), lid, sample. Every
+  part has its own dialog + confirmation checkbox; parts sticking into
+  each other are refused before the simulation. Lead shot asks for the
+  LeadBB diameter - the packing model derives the shield density. The
+  shield, copper liner and lid do NOT enter the efficiency curve.
+- **Sample matrix:** in the Sample dialog - presets (Soil (dry), Forest
+  soil (loose), Water, Air filter, ...) plus an editable density; the
+  density is the dominant attenuation parameter in the sample.
+- **Simulate efficiency:** the Monte Carlo computes the full-energy-peak
+  curve (30-3000 keV, nuclide-independent). "Curve resolution" selects
+  the grid points (32 / 64 / 128 / 256, default 64); the loading bar
+  runs in the curve window. Valid for classic Marinelli beakers filled
+  completely only.
+
+<img src="assets/Eleven.png" alt="Gamma Ninja GUI" width="60%">
+
+- **Curve window:** your saved curves as a library (dropdown / overlay /
+  delete - only files you saved are listed); the nuclide selected at the
+  top left is marked on the curve. "Save simulation as file" writes the
+  curve into `Synthetic Calibration`. While a SIM curve is active, the
+  sample activity is computed from the curve at the selected line (it
+  takes precedence over the reference factor).
+- **Use reference point:** anchors the whole curve to a reference of
+  known activity - the reference is reproduced exactly and the MC bias
+  is corrected (one point assumes a roughly constant bias over energy).
+- **Evaluate Shielding:** an analytic (~+-30 %, not Monte Carlo) check
+  of the sketch's shield - transmission per 300 keV band + Pb
+  K-fluorescence report.
+
+<img src="assets/Ten.png" alt="Gamma Ninja GUI" width="60%">
 
 > **Geometry note (also a banner in the window):** the sample measurement
 > must use **exactly the same geometry as the reference measurement** -
@@ -458,13 +517,15 @@ text and the PDF report pages. German only remains in user input synonyms
 | V0.20 | decay-scheme pages with readable rare-branch labels and our own text, spectrum peak labels anchored on the peak |
 | V0.21 | Compton pattern names its peak; manual mode can fit the axis over all chosen lines |
 | V0.22 | Auto Detect: one fingerprint window per decay chain, axis notes carry their own signal lines, a series that only borrows another series' fingerprint is named and held below the line - single nuclides untouched |
-| V0.23 | Interactive Mode: the net spectrum in its own window - pan and zoom, hover shows likely nuclides with a score, left click marks a signal and you identify and calibrate it yourself (candidate list, override, anchors marked green, chain auto-assign); the report PDF carries your signal table. UI: start buttons moved into the "Analysis Options" box below section 1, "Dark output" and "Open PDF afterwards" to the top-right row |
+| V0.23 | Interactive Mode: the net spectrum in its own window - mark signals, identify and calibrate them yourself; the report PDF carries your signal table |
 | V0.24 | GUI look: the windows are dark grey in all modes - independent of the macOS system appearance - light colours only in the preview image and the PDF; own grey buttons with white text and a dark hover highlight; Interactive Mode: "PDF-preferences" button (plot ranges, log views, decay schemes from a drop-down - the schemes are added only by this selection), section 5 no longer feeds the interactive report; checkbox texts wrap instead of being cut off |
 | V0.25 | Activity calculator: a separate window (Calculator button in the top-right row, File menu) turns ROI counts into Bq/kg via a calibration factor from a reference measurement; the measurement history as a plot with error bars - click a point to load it, scroll bar for the rest |
-| V0.26 | Calculator: named reference sets (save / load / edit / delete); "Save to PDF" exports the Shift+Click-marked points - renumbered in selection order (1..k, the original measurement number in the label) - plus an optional free-text note, in the window's mode (light / dark / matrix); fixes: a crash when a PDF ran after the calculator had been opened, the plot's scroll window (at most 5 points, the scroll bar drawn by the app - system colours had hidden it), the selection ring visible on marked points. Interactive Mode: the ROI integrates to the signal feet - the same foot search as Manual Overlay (before: a fixed ±FWHM window that broke off on the continuum); the interactive FWHM subtracts the local baseline |
-| V0.27 | Interactive Mode: the "Clip negatives" choice moves into the window's menu bar and is now honoured - before, the window's curve was clamped to 0 on the display, so the clip choice looked stuck "on"; the section 1 checkbox now serves Manual Overlay + Auto Detect only. New PDF-preferences option "Sample + background page": an extra page after the net spectrum showing both raw spectra without subtraction, in two colours, with the marked nuclide positions annotated (vertical line + horizontal label at the top, the app's standard annotation). The interactive window also gets a "Sample + background" checkbox that overlays both raw spectra in the live preview |
-| V0.28 | Net Spectra History + Interactive Mode: pressing "To PDF report" in Interactive Mode asks for a name and saves the calibrated net spectrum (with date/time stamp) into the new "Net Spectra History" folder. A "Load Historic Data" dropdown overlays those saved spectra in the live preview - each in its own colour with a legend entry, up to 30 at once. A spectrum dropdown (colour swatch + name) selects which loaded spectrum to work on: every spectrum keeps its own marks and calibration, only the ACTIVE spectrum's marks are shown in the window and go into the PDF, while all spectra stay visible. The PDF-preferences options "Sample + background" and "Include loaded historic" overlay their spectra on ALL pages (main, ranges, log) - there are no separate overview pages anymore. The menu bar is two rows, so every button and slider stays visible. Historic curves follow the window's Smooth setting, and no two spectra share a line colour (the colour pool avoids the net/sample/background colours and the PDF's net colour). All history dialogs and messages are in English. Fixes: the calibration name gets its own legend line; "Clip negatives" works with loaded spectra; calibrating moves the spectra (curves are drawn on the calibrated axis); the interactive window's PDF preferences persist across sessions. All buttons app-wide (main window, interactive window and the activity calculator) use a new rounded, theme-independent design whose width follows the measured text length exactly, and their text is bold. Each loaded spectrum also keeps its own calibration in the report: the overlay curves (raw sample/background and historic spectra) are drawn on THEIR OWN calibrated axes - as performed in the interactive window, spectra without calibration stay on the raw axis - while the annotations/marks stay on the last active spectrum. The two overlay options ("Sample + background" and "Include loaded historic spectra") are mutually exclusive - only one can be active at a time |
-| V0.29 | Fixes: the rounded buttons no longer show a rectangular halo - the button background follows the window theme (before: the widget's system default painted a white rectangle on Windows and a dark grey one on macOS around every button); all windows, including the activity calculator, in every mode. Interactive PDF: the "net" legend joins the sample/background/history legends in ONE box inside the spectrum plot (before: two legend boxes, one of them outside the plot) |
+| V0.26 | Calculator: named reference sets (save / load / edit / delete); "Save to PDF" exports the marked points. Interactive Mode: ROI and FWHM follow the peak's true extent (the signal feet) with a local baseline |
+| V0.27 | Interactive Mode: "Clip negatives" is honoured; "Sample + background" as an extra PDF page and as a live overlay of both raw spectra |
+| V0.28 | Net Spectra History: "To PDF report" also saves the calibrated net spectrum; saved spectra reload as overlays (up to 30) - every spectrum keeps its own marks and calibration, the dropdown picks the active one. New rounded button design app-wide |
+| V0.29 | Fixes: rounded-button halos; the interactive PDF's legends merge into one box inside the plot |
+| V0.30 | Efficiency SIM (calculator, right side): Monte Carlo computes the full-energy-peak efficiency curve (30-3000 keV) for your drawn set-up - crystal, Marinelli beaker, shield castle, lid; saved curves form a library. The MC core was corrected - the curve is now physically shaped. Set-ups save/load as named files ("Setup Files") |
+| V0.31 | "Evaluate Shielding": analytic shield transmission + Pb K-fluorescence check (not MC, ~+-30 %). Calculator: explicit "Calculate", Save/Load into "Activity Results". "Use reference point" anchors the SIM curve to a known reference. Saved data files follow a naming convention (<Prefix>_<name>_<date_time>.json). Interactive Mode: "Compton lines" tool. MC disclaimer: classic Marinelli beakers filled completely only |
 
 The running version number sits small and grey in the bottom-right corner of the
 window and in the title of the ReadMe window.
