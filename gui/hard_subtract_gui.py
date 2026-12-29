@@ -1944,7 +1944,7 @@ class GammaGui:
         raw = self.range_entry.get()
         parsed = self.engine.parse_range_spec(raw)
         if parsed is None:
-            messagebox.showwarning("Invalid range", "Please use the format 'lo-hi', e.g. 30-700.")
+            messagebox.showwarning("Invalid range", "Please use the format 'lo-hi', e.g. 30-700.", parent=self.root)
             return
         if parsed in self.ranges:
             return
@@ -1955,7 +1955,7 @@ class GammaGui:
     def _remove_range(self) -> None:
         selection = self.range_listbox.curselection()
         if not selection:
-            messagebox.showinfo("No selection", "Select a range in the list first.")
+            messagebox.showinfo("No selection", "Select a range in the list first.", parent=self.root)
             return
         for index in reversed(sorted(int(i) for i in selection)):
             if 0 <= index < len(self.ranges):
@@ -2203,7 +2203,7 @@ class GammaGui:
         """Open the mouse window on the net spectrum (worker prepares the data)."""
         if self.worker is not None and self.worker.is_alive():
             messagebox.showinfo("Already running",
-                                "Please wait until the current run has finished.")
+                                "Please wait until the current run has finished.", parent=self.root)
             return
         sample, background, _source = self._input_pair()
         if not sample:
@@ -2213,7 +2213,7 @@ class GammaGui:
                 "INPUT needs the sample spectrum.\n"
                 "Any .csv file works; a background spectrum is recommended "
                 "(see the red warning).\n\n"
-                f"Folder: {INPUT_DIR}\nFound: {found}")
+                f"Folder: {INPUT_DIR}\nFound: {found}", parent=self.root)
             self.open_input_dir()
             return
         if not background:
@@ -2223,7 +2223,7 @@ class GammaGui:
                 messagebox.showerror(
                     "Missing files",
                     f"The sample '{os.path.basename(sample)}' could not be read - "
-                    "no zero background could be built.")
+                    "no zero background could be built.", parent=self.root)
                 return
         self.status_var.set("Interactive mode: preparing the net spectrum ...")
         self.interactive_button.configure(state="disabled")
@@ -2315,7 +2315,7 @@ class GammaGui:
 
     def _start_run(self, auto_mode: bool = False) -> None:
         if self.worker is not None and self.worker.is_alive():
-            messagebox.showinfo("Already running", "Please wait until the current run has finished.")
+            messagebox.showinfo("Already running", "Please wait until the current run has finished.", parent=self.root)
             return
         sample, background, source = self._input_pair()
         if not sample:
@@ -2325,7 +2325,7 @@ class GammaGui:
                 "INPUT needs the sample spectrum.\n"
                 "Any .csv file works; a background spectrum is recommended "
                 "(see the red warning).\n\n"
-                f"Folder: {INPUT_DIR}\nFound: {found}")
+                f"Folder: {INPUT_DIR}\nFound: {found}", parent=self.root)
             self.open_input_dir()
             return
         if not background:
@@ -2335,10 +2335,10 @@ class GammaGui:
                 messagebox.showerror(
                     "Missing files",
                     f"The sample '{os.path.basename(sample)}' could not be read - "
-                    "no zero background could be built.")
+                    "no zero background could be built.", parent=self.root)
                 return
         if not self.ranges:
-            messagebox.showwarning("No plot range", "Please add at least one plot range.")
+            messagebox.showwarning("No plot range", "Please add at least one plot range.", parent=self.root)
             return
         argv = self._build_argv(sample, background, auto_mode=auto_mode) or []
         if auto_mode:
@@ -2805,7 +2805,7 @@ class GammaGui:
             self.status_var.set(f"Aborted/failed (code {code}) after {elapsed:.1f} s - see the log.")
             messagebox.showerror(
                 "Run failed",
-                "The analysis was aborted. Details are in the log.")
+                "The analysis was aborted. Details are in the log.", parent=self.root)
 
     # --- Actions -------------------------------------------------------------
 
@@ -2813,7 +2813,7 @@ class GammaGui:
         try:
             os.makedirs(INPUT_DIR, exist_ok=True)
         except OSError as exc:
-            messagebox.showerror("Folder", f"INPUT could not be created: {exc}")
+            messagebox.showerror("Folder", f"INPUT could not be created: {exc}", parent=self.root)
             return
         self._open_path(INPUT_DIR)
         self._refresh_input_labels()
@@ -2834,7 +2834,7 @@ class GammaGui:
         """
         target = str(path or "")
         if not target or not os.path.exists(target):
-            messagebox.showinfo("Not found", "This file/folder does not exist (yet).")
+            messagebox.showinfo("Not found", "This file/folder does not exist (yet).", parent=self.root)
             return
         try:
             if sys.platform.startswith("win"):
@@ -2844,7 +2844,7 @@ class GammaGui:
             else:
                 subprocess.Popen(["xdg-open", target])
         except Exception as exc:
-            messagebox.showerror("Open failed", f"{exc}\n\n{target}")
+            messagebox.showerror("Open failed", f"{exc}\n\n{target}", parent=self.root)
 
     def _open_help_menu(self, _event=None) -> None:
         """Pop the small Help menu under the Help button: the ReadMe and the link
@@ -2884,7 +2884,7 @@ class GammaGui:
             from calculator_window import ActivityCalculatorWindow
         except Exception as exc:
             messagebox.showerror("Activity calculator",
-                                 f"calculator_window.py could not be loaded:\n{exc}")
+                                 f"calculator_window.py could not be loaded:\n{exc}", parent=self.root)
             return
         # the app's own nuclide table fills the nuclide dropdown
         try:
@@ -2929,7 +2929,7 @@ class GammaGui:
                 return handle.read()
         except OSError as exc:
             messagebox.showerror(
-                "ReadMe", f"README.txt could not be read:\n{README_PATH}\n{exc}")
+                "ReadMe", f"README.txt could not be read:\n{README_PATH}\n{exc}", parent=self.root)
             return None
 
     def _show_readme(self) -> None:
@@ -3876,7 +3876,7 @@ class InteractiveModeWindow:
         if self.fit and not messagebox.askyesno(
                 "Reset calibration?",
                 "Drop the current axis fit and all calibration anchors?\n"
-                "The marks stay; the axis is the raw one again."):
+                "The marks stay; the axis is the raw one again.", parent=self.top):
             return
         for m in self.marks:
             m["calibrate"] = False
@@ -3925,7 +3925,7 @@ class InteractiveModeWindow:
                 f"peaks that carry them"
                 + (", and calibrate over all of them?" if with_calib
                    else " as annotations - no calibration?")
-                + "\nSignals without a peak in the spectrum are skipped."):
+                + "\nSignals without a peak in the spectrum are skipped.", parent=self.top):
             return 0
         added = 0
         m["calibrate"] = with_calib
@@ -4272,7 +4272,7 @@ class InteractiveModeWindow:
                 "Maximum reached",
                 f"At most {MAX_OVERLAY_SPECTRA} historic spectra can be "
                 "shown on top of each other.\n"
-                "Please press 'Clear hist.' first.")
+                "Please press 'Clear hist.' first.", parent=self.top)
             return
         try:
             rows = self.engine.load_two_columns(path, 0)
@@ -6317,7 +6317,7 @@ class InteractiveModeWindow:
             messagebox.showinfo(
                 "Decay schemes",
                 "No decay schemes are stored (nuclide_schemes.py /"
-                " chain_schemes.py missing?).")
+                " chain_schemes.py missing?).", parent=self.top)
             return
         pal = self._panel_pal()
         box = tk.Frame(self.top, bg=pal["box"], highlightthickness=1,
@@ -6411,11 +6411,11 @@ class InteractiveModeWindow:
                         engine_lines=lines) or 0)
         except Exception as exc:
             messagebox.showerror("Decay scheme",
-                                 f"Could not draw the scheme:\n{exc}")
+                                 f"Could not draw the scheme:\n{exc}", parent=self.top)
             return
         if not ok or not os.path.isfile(png):
             messagebox.showinfo("Decay scheme",
-                                "No scheme stored for this entry.")
+                                "No scheme stored for this entry.", parent=self.top)
             return
         # Viewer-Fenster (eigenes Toplevel, dunkel wie die GUI)
         top = tk.Toplevel(self.top)
@@ -6448,7 +6448,7 @@ class InteractiveModeWindow:
             photo = ImageTk.PhotoImage(img)
         except Exception as exc:
             messagebox.showerror("Decay scheme",
-                                 f"Could not show the image:\n{exc}")
+                                 f"Could not show the image:\n{exc}", parent=self.top)
             return
         holder = tk.Label(top, image=photo, bg=pal["bg"])
         holder.image = photo          # Referenz halten, sonst GC

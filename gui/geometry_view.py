@@ -1410,12 +1410,12 @@ class ResultWindow:
             return
         if not messagebox.askyesno("Delete curve file",
                                    f"Delete '{os.path.basename(path)}' "
-                                   "completely?"):
+                                   "completely?", parent=self.top):
             return
         try:
             os.remove(path)
         except OSError as exc:
-            messagebox.showerror("Delete curve file", f"Could not delete:\n{exc}")
+            messagebox.showerror("Delete curve file", f"Could not delete:\n{exc}", parent=self.top)
             return
         self._refresh_hist()
         self.set_info(f"deleted file: {os.path.basename(path)}")
@@ -1512,7 +1512,7 @@ class ResultWindow:
             with open(path, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, indent=1)
         except OSError as exc:
-            messagebox.showerror("Save simulation", f"Could not write:\n{exc}")
+            messagebox.showerror("Save simulation", f"Could not write:\n{exc}", parent=self.top)
             return
         self.set_info(f"Simulation saved: {os.path.basename(path)} - listed "
                       "in the dropdown, can be reloaded for the calibration.")
@@ -1940,7 +1940,7 @@ class EfficiencySimPanel:
                 "Evaluate Shielding",
                 "No shield data in the sketch yet.\n\nClick the shielding "
                 "or lid part in the drawing, enter its data and confirm "
-                "it first.")
+                "it first.", parent=self._popup_parent())
             return
         if self._shield_win is not None:
             try:
@@ -1990,7 +1990,7 @@ class EfficiencySimPanel:
             with open(path, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, indent=1)
         except OSError as exc:
-            messagebox.showerror("Save setup", f"Could not write:\n{exc}")
+            messagebox.showerror("Save setup", f"Could not write:\n{exc}", parent=self._popup_parent())
             return
         self._set_status(f"setup saved: {fname} (Setup Files)")
 
@@ -2000,7 +2000,7 @@ class EfficiencySimPanel:
             messagebox.showinfo(
                 "Load setup",
                 "The 'Setup Files' folder does not exist yet - save a "
-                "setup first.")
+                "setup first.", parent=self._popup_parent())
             return
         path = filedialog.askopenfilename(
             parent=self.view.canvas.get_tk_widget().winfo_toplevel(),
@@ -2013,14 +2013,14 @@ class EfficiencySimPanel:
             with open(path, "r", encoding="utf-8") as handle:
                 data = json.load(handle)
         except (OSError, ValueError) as exc:
-            messagebox.showerror("Load setup", f"Could not read:\n{exc}")
+            messagebox.showerror("Load setup", f"Could not read:\n{exc}", parent=self._popup_parent())
             return
         if not (isinstance(data, dict) and "detector" in data
                 and "marinelli" in data):
             messagebox.showerror(
                 "Load setup",
                 "This file has no geometry - it is not a setup file.\n"
-                "(Setup files are created by 'Save setup...'.)")
+                "(Setup files are created by 'Save setup...'.)", parent=self._popup_parent())
             return
         # merge into the defaults so missing keys get sensible values
         base = _default_geometry()
@@ -2306,7 +2306,7 @@ class EfficiencySimPanel:
                 "These dimensions do not fit together:\n\n"
                 + "\n".join("  - " + i for i in _issues)
                 + "\n\nThe values are saved, but the simulation will "
-                  "not start until the geometry is consistent.")
+                  "not start until the geometry is consistent.", parent=self._popup_parent())
             self._set_status("saved - BUT the geometry check failed "
                              "(see popup)")
             return
@@ -2350,7 +2350,7 @@ class EfficiencySimPanel:
                 "Efficiency SIM",
                 "The simulation starts only when ALL inputs are confirmed "
                 "(green check in the checkbox next to each part button).\n\n"
-                "Not confirmed yet: " + ", ".join(_missing))
+                "Not confirmed yet: " + ", ".join(_missing), parent=self._popup_parent())
             return
         # 27.12. (Nutzer): sanity gate - inconsistent geometry does not
         # start (same checks as in the dialogs)
@@ -2360,7 +2360,7 @@ class EfficiencySimPanel:
                 "Efficiency SIM",
                 "The geometry is not consistent - fix it before "
                 "simulating:\n\n"
-                + "\n".join("  - " + i for i in _issues))
+                + "\n".join("  - " + i for i in _issues), parent=self._popup_parent())
             return
         self.refresh_references()
         # 29.12. (Nutzer): "Use reference point" now REALLY anchors the
@@ -2375,14 +2375,14 @@ class EfficiencySimPanel:
                     "Efficiency SIM",
                     "No reference point selected.\n\nPick a saved reference set "
                     "from the dropdown (left section: Save), or choose "
-                    "'Without calibration point'.")
+                    "'Without calibration point'.", parent=self._popup_parent())
                 return
             ref = _load_reference_data(ref_name)
             if not ref:
                 messagebox.showerror(
                     "Efficiency SIM",
                     f"Reference '{ref_name}' could not be read from "
-                    f"the 'Reference Points' folder.")
+                    f"the 'Reference Points' folder.", parent=self._popup_parent())
                 return
             try:
                 conc = float(ref.get("conc_bq_kg", 0) or 0)
@@ -2397,7 +2397,7 @@ class EfficiencySimPanel:
                 messagebox.showerror(
                     "Efficiency SIM",
                     "The reference set lacks complete data (concentration, "
-                    "mass, ROI counts, measuring time). Re-save it.")
+                    "mass, ROI counts, measuring time). Re-save it.", parent=self._popup_parent())
                 return
             if not nuc or e_ref <= 0:
                 messagebox.showerror(
@@ -2405,14 +2405,14 @@ class EfficiencySimPanel:
                     f"Reference '{ref_name}' has no nuclide / line info - "
                     "needed to anchor.\n\nRe-save the reference (it stores "
                     "the selected nuclide + its line), or add 'nuclide' and "
-                    "'line_keV' to its JSON.")
+                    "'line_keV' to its JSON.", parent=self._popup_parent())
                 return
             branching = _branching_for(nuc, e_ref)
             if branching <= 0:
                 messagebox.showerror(
                     "Efficiency SIM",
                     f"No gamma line for '{nuc}' near {e_ref:g} keV in the "
-                    "nuclide table - cannot anchor to this reference.")
+                    "nuclide table - cannot anchor to this reference.", parent=self._popup_parent())
                 return
             anchor_prep = {"reference": ref_name, "nuclide": nuc,
                            "line_keV": e_ref, "branching": branching,
@@ -2558,6 +2558,16 @@ class EfficiencySimPanel:
                                 if path else ""))
         widget.after(150, poll)
         threading.Thread(target=work, daemon=True).start()
+
+    def _popup_parent(self):
+        """29.12.2026 (Nutzer-Bug, Windows): Popups (messagebox) haengen am
+        Fenster, in dem dieses Panel sitzt (Activity-Calculator). Ohne
+        parent haengten sie an der Haupt-GUI (StartGUI) und holten diese
+        in den Vordergrund - das aktive Fenster rutschte dahinter weg."""
+        try:
+            return self.view.canvas.get_tk_widget().winfo_toplevel()
+        except Exception:
+            return None
 
     def _set_status(self, text: str) -> None:
         self.status.configure(text=text)

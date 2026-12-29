@@ -811,13 +811,13 @@ class ActivityCalculatorWindow:
         if not raw:
             messagebox.showwarning("Reference",
                                    "Please type a file name for the reference "
-                                   "first (e.g. 'Cs137_Marinelli').")
+                                   "first (e.g. 'Cs137_Marinelli').", parent=self.top)
             return
         import efficiency_mc as emc
         fname = emc.convention_filename("RefP", raw)
         path = os.path.join(REFS_DIR, fname)
         if os.path.exists(path) and not messagebox.askyesno(
-                "Reference", f"'{fname}' already exists.\nOverwrite?"):
+                "Reference", f"'{fname}' already exists.\nOverwrite?", parent=self.top):
             return
         try:
             os.makedirs(REFS_DIR, exist_ok=True)
@@ -827,7 +827,7 @@ class ActivityCalculatorWindow:
             with open(path, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, indent=1)
         except OSError as exc:
-            messagebox.showerror("Reference", f"Could not save:\n{path}\n{exc}")
+            messagebox.showerror("Reference", f"Could not save:\n{path}\n{exc}", parent=self.top)
             return
         self.ref_name_var.set(raw)      # keep the plain name in the field
         self.last_ref_name = raw
@@ -841,22 +841,22 @@ class ActivityCalculatorWindow:
         if not raw:
             messagebox.showwarning("Reference",
                                    "Pick a reference set from the list or type "
-                                   "its file name.")
+                                   "its file name.", parent=self.top)
             return
         path = self._ref_path(raw)
         if not os.path.isfile(path):
             messagebox.showwarning("Reference",
-                                   f"No reference file found:\n{path}")
+                                   f"No reference file found:\n{path}", parent=self.top)
             return
         try:
             with open(path, "r", encoding="utf-8") as handle:
                 data = json.load(handle)
         except (OSError, ValueError) as exc:
-            messagebox.showerror("Reference", f"Could not read:\n{path}\n{exc}")
+            messagebox.showerror("Reference", f"Could not read:\n{path}\n{exc}", parent=self.top)
             return
         ref = data.get("reference") if isinstance(data, dict) else None
         if not isinstance(ref, dict):
-            messagebox.showerror("Reference", f"File has no reference data:\n{path}")
+            messagebox.showerror("Reference", f"File has no reference data:\n{path}", parent=self.top)
             return
         self._saving = True             # fields must not trigger a re-save yet
         try:
@@ -877,20 +877,20 @@ class ActivityCalculatorWindow:
         raw = self.ref_name_var.get().strip()
         if not raw:
             messagebox.showwarning("Reference",
-                                   "Pick a reference set from the list first.")
+                                   "Pick a reference set from the list first.", parent=self.top)
             return
         path = self._ref_path(raw)
         if not os.path.isfile(path):
             messagebox.showwarning("Reference",
-                                   f"No reference file found:\n{path}")
+                                   f"No reference file found:\n{path}", parent=self.top)
             return
         if not messagebox.askyesno("Reference",
-                                   f"Delete reference '{os.path.basename(path)}'?"):
+                                   f"Delete reference '{os.path.basename(path)}'?", parent=self.top):
             return
         try:
             os.remove(path)
         except OSError as exc:
-            messagebox.showerror("Reference", f"Could not delete:\n{path}\n{exc}")
+            messagebox.showerror("Reference", f"Could not delete:\n{path}\n{exc}", parent=self.top)
             return
         self._refresh_ref_list()
         self._set_status(f"reference deleted: {os.path.basename(path)}")
@@ -1261,7 +1261,7 @@ class ActivityCalculatorWindow:
                 data = json.load(handle)
         except (OSError, ValueError) as exc:
             messagebox.showerror("Efficiency curve",
-                                 f"Could not read:\n{exc}")
+                                 f"Could not read:\n{exc}", parent=self.top)
             return
         curve = data.get("curve") if isinstance(data, dict) else None
         if not (isinstance(curve, list) and curve):
@@ -1269,7 +1269,7 @@ class ActivityCalculatorWindow:
                 "Efficiency curve",
                 "This file has no 'curve' list - it is a setup file, not a "
                 "curve file. The efficiency curve is created by the "
-                "simulation (right section: Simulate efficiency).")
+                "simulation (right section: Simulate efficiency).", parent=self.top)
             return
         # 27.12.: the curve is nuclide-INDEPENDENT - the lines of the
         # SELECTED nuclide (left dropdown) are read off it live.
@@ -1507,7 +1507,7 @@ class ActivityCalculatorWindow:
                 "- reference must be complete and positive\n"
                 "- net mass > 0, ROI counts >= 0, measuring time > 0, "
                 "uncertainty in %\n\n"
-                "ROI counts are net counts (background subtracted).")
+                "ROI counts are net counts (background subtracted).", parent=self.top)
             return
         name = self.samp_name.get().strip() or "Sample"
         if line is not None:
@@ -1562,7 +1562,7 @@ class ActivityCalculatorWindow:
                 json.dump(data, handle, indent=1)
         except OSError as exc:
             messagebox.showerror("Save activity result",
-                                 f"Could not write:\n{exc}")
+                                 f"Could not write:\n{exc}", parent=self.top)
             return
         self.history.append(entry)
         self.selected = len(self.history) - 1
@@ -1610,7 +1610,7 @@ class ActivityCalculatorWindow:
                 "Save to PDF",
                 "No points marked yet.\n\n"
                 "Shift+Click a point in the plot to mark it (it turns "
-                "orange), then press 'Save to PDF'.")
+                "orange), then press 'Save to PDF'.", parent=self.top)
             return
         note = self._pdf_note
         mode = str(self.get_mode())
@@ -1695,7 +1695,7 @@ class ActivityCalculatorWindow:
         try:
             fig.savefig(path, dpi=150, facecolor=st["bg"])
         except (OSError, ValueError) as exc:
-            messagebox.showerror("Save to PDF", f"Could not write:\n{path}\n{exc}")
+            messagebox.showerror("Save to PDF", f"Could not write:\n{path}\n{exc}", parent=self.top)
             return
         # 28.12. (Nutzer): the saved report opens right away.
         self._open_pdf(path)
