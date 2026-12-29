@@ -447,7 +447,7 @@ concentration (Bq/kg). Open it with the
   runs in the curve window. Valid for classic Marinelli beakers filled
   completely only.
 
-<img src="assets/Eleven.png" alt="Gamma Ninja GUI" width="60%">
+<img src="assets/Eleven.png" alt="Gamma Ninja GUI" width="100%">
 
 - **Curve window:** your saved curves as a library (dropdown / overlay /
   delete - only files you saved are listed); the nuclide selected at the
@@ -462,7 +462,7 @@ concentration (Bq/kg). Open it with the
   of the sketch's shield - transmission per 300 keV band + Pb
   K-fluorescence report.
 
-<img src="assets/Ten.png" alt="Gamma Ninja GUI" width="60%">
+<img src="assets/Ten.png" alt="Gamma Ninja GUI" width="100%">
 
 > **Geometry note (also a banner in the window):** the sample measurement
 > must use **exactly the same geometry as the reference measurement** -
