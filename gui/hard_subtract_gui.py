@@ -2023,6 +2023,20 @@ class GammaGui:
         A single CSV in INPUT is the sample with no background (single-spectrum
         mode). The 'Swap roles' button reverses an automatic decision."""
         named_sample = self._find_input_file("sample.csv")
+        if not named_sample:
+            # 30.12.2026 (Nutzer-Wunsch, "Backgr. Cal."): das Kalibrierungs-
+            # Werkzeug benennt die kalibrierte Sample-Datei auf
+            # bgCal_<name>.csv um - ein solcher File uebernimmt die Sample-
+            # Rolle, solange keine sample.csv existiert.
+            try:
+                for _entry in sorted(os.listdir(INPUT_DIR), key=str.lower):
+                    if (_entry.lower().startswith("bgcal_")
+                            and _entry.lower().endswith(".csv")
+                            and os.path.isfile(os.path.join(INPUT_DIR, _entry))):
+                        named_sample = os.path.join(INPUT_DIR, _entry)
+                        break
+            except OSError:
+                pass
         named_background = self._find_input_file("background.csv")
         fixed = {os.path.realpath(p) for p in (named_sample, named_background) if p}
         rest = [p for p in self._input_candidates() if os.path.realpath(p) not in fixed]
@@ -3697,6 +3711,11 @@ class InteractiveModeWindow:
         self._compton_clear_btn = GNButton(
             bar2, text="Clear Compton", width=13, command=self._clear_compton)
         self._compton_clear_btn.pack(side="left", padx=(8, 0))
+        # 30.12.2026 (Nutzer-Wunsch): "Backgr. Cal." - oeffnet das
+        # Hintergrund-Kalibrierungs-Werkzeug (richtet das Sample-Spektrum
+        # vor der Subtraktion auf das Background-Spektrum aus).
+        GNButton(bar2, text="Backgr. Cal.", width=11,
+                 command=self._bgcal_open).pack(side="left", padx=(8, 0))
         # 24.12.2026 (Nutzer-Wunsch): "Stretch"-Slider - visueller Gain NUR im
         # interaktiven Fenster. Nichtlinearer Lift: kleine Signale werden
         # sichtbar groesser, grosse bleiben oben; die Y-Achsen-Teilstriche
@@ -6872,6 +6891,93 @@ class InteractiveModeWindow:
         self.gui.interactive_button.configure(state="disabled")
         self.gui._start_interactive_pdf(path)
 
+    # --- 30.12.2026 (Nutzer-Wunsch): "Backgr. Cal." ------------------------
+
+    def _bgcal_open(self) -> None:
+        """Oeffnet das Hintergrund-Kalibrierungs-Werkzeug mit dem aktuellen
+        INPUT-Paar (Sample + Background, Rollen wie in der Start-GUI). Mit
+        nur einem Spektrum im INPUT-Ordner ist das Werkzeug nicht
+        verfuegbar (Nutzer-Wunsch) - dann nur ein Hinweis."""
+        sample, background, _src = self.gui._input_pair()
+        if not sample or not background:
+            found = (", ".join(os.path.basename(p)
+                               for p in self.gui._input_candidates())
+                     or "no CSV file")
+            messagebox.showinfo(
+                "Background calibration",
+                "Background calibration is not available with a single\n"
+                "spectrum - it needs a sample AND a background measurement\n"
+                "in the INPUT folder.\n\n"
+                f"Folder: INPUT\nFound: {found}",
+                parent=self.top)
+            return
+        BackgroundCalWindow(self, sample, background)
+
+    def _bgcal_reload(self, sample: str, background: str) -> None:
+        """30.12.2026: Aufruf des "Backgr. Cal."-Werkzeugs nach dem
+        Schreiben der ausgerichteten Sample-Datei - das Net-Spektrum wird
+        aus den neuen Dateien neu gerechnet (gleicher Rechenweg wie beim
+        Oeffnen des Fensters). Die Markierungen/Kalibrierung des INPUT-
+        Eintrags entfallen (die Rohdaten darunter haben sich geaendert);
+        historische Spektren bleiben unangetastet."""
+        engine = self.engine
+        try:
+            s_rows = engine.load_two_columns(sample, 0)
+            b_rows = engine.load_two_columns(background, 0)
+            n = min(len(s_rows), len(b_rows)) if b_rows else len(s_rows)
+            energies = [float(s_rows[i][0]) for i in range(n)]
+            clip = bool(self.clip_ib_var.get())
+            if b_rows:
+                nets = [(max(0.0, float(s_rows[i][1]) - float(b_rows[i][1]))
+                         if clip else float(s_rows[i][1]) - float(b_rows[i][1]))
+                        for i in range(n)]
+            else:
+                nets = [(max(0.0, float(s_rows[i][1])) if clip
+                         else float(s_rows[i][1])) for i in range(n)]
+            energies, nets = engine._sorted_series(energies, nets)
+            if not energies:
+                raise ValueError("the spectra hold no data")
+            disp = self._smooth_series(nets)
+            peaks, hints = self.peaks, self.hints
+            try:
+                peaks, _sigma = engine.auto_detect_peak_inventory(
+                    energies, nets,
+                    smooth_window=engine.INTERACTIVE_SMOOTH_WINDOW)
+                hints = engine.interactive_chain_hints(
+                    peaks, self.model, energies[0], energies[-1])
+            except Exception:
+                pass
+            self.sample = str(sample)
+            self.background = str(background)
+            self._s_rows = s_rows
+            self._b_rows = b_rows
+            ent = self._spectra["input"]
+            ent["e"] = energies
+            ent["ys"] = nets
+            ent["disp_ys"] = disp
+            ent["peaks"] = peaks
+            ent["hints"] = hints
+            ent["marks"] = []
+            ent["fit"] = None
+            ent["corrected"] = [engine.interactive_apply_fit(None, e)
+                                for e in energies]
+            if self._active_key == "input":
+                self.energies = energies
+                self.nets = nets
+                self.disp = disp
+                self.peaks = peaks
+                self.hints = hints
+                self.marks = []
+                self.fit = None
+            self._recalc()      # korrigierte Reihen + Sync + Neuzeichnen
+            self.gui._append_log(
+                f"Background calibration: sample aligned to background "
+                f"({os.path.basename(sample)}) - net spectrum reloaded.")
+        except Exception:
+            self._append_log_safe(
+                "Background calibration: the net spectrum could not be "
+                "reloaded.\n" + traceback.format_exc())
+
     def _on_close(self) -> None:
         # closing with X is a deliberate cancel - no "are you sure?" dialog
         # 25.12.2026: PDF-Preferences beim Schliessen sichern (die naechste
@@ -6885,6 +6991,690 @@ class InteractiveModeWindow:
                     pass
         self.top.destroy()
         self.gui.interactive_window = None
+
+
+# ---------------------------------------------------------------------------
+# 30.12.2026 (Nutzer-Wunsch): "Backgr. Cal." - Hintergrund-Kalibrierung
+# ---------------------------------------------------------------------------
+# Richtet das Sample-Spektrum VOR der Subtraktion auf das Background-
+# Spektrum aus (bei langen Messzeiten kann das Spektrum driften - nicht
+# der Detektor - dann passen Sample und Background nicht mehr zusammen
+# und der Hard-Subtract hinterlaesst Artefakte an scharfen Linien).
+# 30.12.2026 (Nutzer-Wunsch): 2, 3 oder 4 Markierungen pro Spektrum
+# waehlbar - 2 = lineare Ausrichtung, 3/4 = Polynom (Grad n-1) EXAKT
+# durch die Anker (Monotonie wird geprueft). Background = Referenz -
+# das ist KEINE echte
+# Energiekalibrierung (die passiert spaeter am Net-Spektrum), sondern
+# reine Achsen-Ausrichtung. Die ausgerichteteten ROHDATEN werden nach
+# INPUT/bgCal_<name>.csv geschrieben (Original-Datei wird umbenannt).
+
+def bgcal_linear_map(bg_marks: List[float],
+                     smp_marks: List[float]) -> Optional[Tuple[float, float]]:
+    """(a, b) der linearen Ausrichtung E_bg = a * E_smp + b, die die zwei
+    Sample-Markierungen auf die zwei Background-Markierungen abbildet
+    (Background = Referenz). None, wenn die beiden Sample-Markierungen
+    zu dicht beieinander liegen."""
+    b1, b2 = sorted(float(v) for v in bg_marks)
+    s1, s2 = sorted(float(v) for v in smp_marks)
+    if s2 - s1 < 1e-9:
+        return None
+    a = (b2 - b1) / (s2 - s1)
+    return a, b1 - a * s1
+
+
+def bgcal_poly_map(bg_marks: List[float],
+                   smp_marks: List[float]) -> Optional[List[float]]:
+    """30.12.2026 (Nutzer-Wunsch): Koeffizienten (hoechste Potenz zuerst,
+    wie np.polyval) des Polynoms E_bg = P(E_smp), das die sortierten
+    Markierungspaare EXAKT interpoliert (Grad = Anzahl Paare - 1; 2 Paare
+    = linear wie bgcal_linear_map). None, wenn das System singulaer ist
+    (Markierungen zu dicht beieinander). Pure Python (Gauss mit
+    partieller Pivotwahl) - die GUI hat keine numpy-Abhaengigkeit."""
+    bg = sorted(float(v) for v in bg_marks)
+    smp = sorted(float(v) for v in smp_marks)
+    n = len(smp)
+    # Vandermonde-System: c_0*s^(n-1) + c_1*s^(n-2) + ... + c_(n-1) = b
+    A = [[float(s) ** (n - 1 - k) for k in range(n)] for s in smp]
+    y = list(bg)
+    for col in range(n):
+        piv = max(range(col, n), key=lambda r: abs(A[r][col]))
+        if abs(A[piv][col]) < 1e-12:
+            return None
+        A[col], A[piv] = A[piv], A[col]
+        y[col], y[piv] = y[piv], y[col]
+        d = A[col][col]
+        A[col] = [v / d for v in A[col]]
+        y[col] = y[col] / d
+        for r in range(n):
+            if r != col and A[r][col] != 0.0:
+                f = A[r][col]
+                A[r] = [vr - f * vc for vr, vc in zip(A[r], A[col])]
+                y[r] = y[r] - f * y[col]
+    return y
+
+
+def bgcal_poly_eval(coeffs: List[float], e: float) -> float:
+    """P(e) via Horner-Schema (coeffs: hoechste Potenz zuerst)."""
+    v = 0.0
+    for c in coeffs:
+        v = v * e + c
+    return v
+
+
+def bgcal_poly_monotonic(coeffs: List[float], lo: float, hi: float,
+                         samples: int = 400) -> bool:
+    """30.12.2026 (Nutzer-Wunsch, Sicherheit): True, wenn P auf [lo, hi]
+    streng monoton waechst. Ein Polynom kann innerhalb des Spektrums
+    'zurueckknicken' - dann wuerde die ausgerichtete Energieachse
+    Energien ueberlagern; das Werkzeug lehnt so ein Mapping ab."""
+    prev: Optional[float] = None
+    for i in range(samples + 1):
+        e = lo + (hi - lo) * i / float(samples)
+        v = bgcal_poly_eval(coeffs, e)
+        if prev is not None and v <= prev:
+            return False
+        prev = v
+    return True
+
+
+def bgcal_poly_str(coeffs: List[float]) -> str:
+    """Lesbarer Term fuer den Bestaetigungs-Dialog, z. B.
+    'P(E) = -1.2e-05*E^2 + 1.004*E + 2.1'."""
+    deg = len(coeffs) - 1
+    parts: List[str] = []
+    for i, c in enumerate(coeffs):
+        p = deg - i
+        if p == 0:
+            parts.append(f"{c:+.6g}")
+        elif p == 1:
+            parts.append(f"{c:+.6g}*E")
+        else:
+            parts.append(f"{c:+.6g}*E^{p}")
+    return "P(E) = " + " ".join(parts).lstrip("+").lstrip()
+
+
+def bgcal_write_aligned(rows: List[Tuple[float, float]], dst: str,
+                        coeffs: List[float]) -> None:
+    """Schreibt das ausgerichtete Sample-Spektrum (E' = P(E), coeffs
+    hoechste Potenz zuerst - fuer die lineare Faellung [a, b]; Counts
+    UNVERAENDERT) als CSV mit dem ueblichen 'Energy,Counts'-Kopf. Rohe
+    Daten ohne Glattung - geglaettet wird in diesem Werkzeug nur die
+    Anzeige."""
+    with open(dst, "w", newline="", encoding="utf-8") as fh:
+        fh.write("Energy,Counts\n")
+        for e, c in rows:
+            fh.write(f"{bgcal_poly_eval(coeffs, float(e)):.5f},"
+                     f"{float(c):.10g}\n")
+
+
+class BackgroundCalWindow:
+    """30.12.2026 (Nutzer-Wunsch): das "Backgr. Cal."-Werkzeug.
+
+    Zeigt Sample- und Background-Spektrum (geglaettet NUR zur Anzeige -
+    wie im interaktiven Fenster an) und laesst abwechselnd auf dem einen
+    und dem anderen Spektrum je zwei Markierungen setzen. Nach
+    "Calibrate" wird die Sample-Achse linear auf die Background-Achse
+    abgebildet (Background = Referenz), die ausgerichteten ROHDaten nach
+    INPUT/bgCal_<name>.csv geschrieben (Original-Datei umbenannt) und das
+    interaktive Fenster laedt das Net-Spektrum automatisch neu. "Cancel"
+    bricht ab, ohne etwas zu aendern. CAUTION: hier werden echte
+    Rohdaten angepasst - der Hinweis-Text oben im Fenster warnt davor.
+    """
+
+    BG = "bg"
+    SMP = "smp"
+
+    def __init__(self, parent_win, sample: str, background: str) -> None:
+        self.parent = parent_win
+        self.engine = parent_win.engine
+        self.gui = parent_win.gui
+        self.sample = str(sample)
+        self.background = str(background)
+        self._pal = dict(parent_win._colors())
+
+        # --- Rohdaten laden (KEINE Glattung fuer die Daten!) --------------
+        s_rows = sorted(self.engine.load_two_columns(self.sample, 0),
+                        key=lambda t: t[0])
+        b_rows = sorted(self.engine.load_two_columns(self.background, 0),
+                        key=lambda t: t[0])
+        if not s_rows or not b_rows:
+            messagebox.showerror(
+                "Background calibration",
+                "One of the two spectra could not be read.",
+                parent=parent_win.top)
+            return
+        self._s_rows: List[Tuple[float, float]] = [
+            (float(e), float(c)) for e, c in s_rows]
+        self._b_rows: List[Tuple[float, float]] = [
+            (float(e), float(c)) for e, c in b_rows]
+        self._s_e = [e for e, _ in self._s_rows]
+        self._b_e = [e for e, _ in self._b_rows]
+        self._s_c = [c for _, c in self._s_rows]
+        self._b_c = [c for _, c in self._b_rows]
+        # Glattung NUR visuell (Nutzer-Wunsch: "Soothing" bleibt an) -
+        # gespeichert werden jederzeit die Rohdaten.
+        try:
+            w = int(float(parent_win.smooth_var_ib.get()))
+        except (ValueError, tk.TclError):
+            w = int(DEFAULT_SMOOTH or 0)
+        self._s_disp = (self.engine.smooth_counts(self._s_c, w)
+                        if w > 1 else list(self._s_c))
+        self._b_disp = (self.engine.smooth_counts(self._b_c, w)
+                        if w > 1 else list(self._b_c))
+
+        self.marks: Dict[str, List[float]] = {self.BG: [], self.SMP: []}
+        # 30.12.2026 (Nutzer-Wunsch): "Stretch"-Slider wie im interaktiven
+        # Fenster - visueller Display-Gain (Exponent p<1 hebt kleine
+        # Signale sichtbar an; 1x = aus). Rein visuell: Markierungen,
+        # Calibrate und gespeicherte Rohdaten bleiben unberuehrt.
+        self.stretch_p = 1.0
+        self._stretch_var = tk.DoubleVar(value=1.0)
+        # 30.12.2026 (Nutzer-Wunsch): Anzahl der Markierungen pro Spektrum
+        # (2 = linear, 3/4 = Polynom exakt durch die Anker).
+        self.n_marks = 2
+        # 30.12. (Nutzer-Wunsch): Start OHNE Auswahl -> beide Spektren
+        # sichtbar; "" = nichts gewaehlt.
+        self.sel = tk.StringVar(value="")
+        self.x0 = min(self._s_e[0], self._b_e[0])
+        self.x1 = max(self._s_e[-1], self._b_e[-1])
+        self._x_full: Tuple[float, float] = (self.x0, self.x1)
+        _top = max(max(self._b_disp, default=0.0),
+                   max(self._s_disp, default=0.0))
+        self._ymax = _top * 1.08 if _top > 0 else 1.0
+        self._pan: Optional[Tuple[float, float, float]] = None
+        self._X = None
+        self._W, self._H = 800, 480
+        self._ml, self._mr, self._sx = 60, 14, 1.0
+
+        self.top = tk.Toplevel(parent_win.top)
+        try:
+            self.top.configure(bg=self.gui._palette()["panel"])
+        except (tk.TclError, KeyError):
+            pass
+        self.top.title("Gamma-Ninja - Background Calibration")
+        self.top.geometry("1050x700")
+        self.top.minsize(780, 500)
+
+        # --- Hinweis-Text (Nutzer-Wunsch: CAUTION, Rohdaten; 30.12.
+        #     NACHMITTAG kompakter gefasst + "the spectrum drifts" -
+        #     nicht der Detektor driftet, das Spektrum) ----------------------
+        ttk.Label(
+            self.top, justify="left", foreground="#fbbf24",
+            text=("CAUTION - this tool REWRITES the sample raw data.\n"
+                  "Over long counting runs the spectrum can drift, so sample and "
+                  "background\nno longer match line by line - the subtraction "
+                  "then leaves artifacts on sharp\npeaks. This tool aligns the "
+                  "sample to the background: the chosen number of marks "
+                  "per spectrum (2-4),\n"
+                  "background = reference - exact fit, linear for 2 marks, "
+                  "polynomial beyond (alignment\nonly - the real "
+                  "energy\ncalibration happens on the net spectrum). "
+                  "'Calibrate' saves the aligned sample\nas "
+                  "INPUT/bgCal_<name>.csv (the original is renamed) and reloads "
+                  "the net\nspectrum. Helpful for very weak samples; usually not "
+                  "needed for strong\nones. Good anchors: Pb fluorescence "
+                  "(~72-88 keV), K40 (1460 keV).")
+        ).pack(fill="x", padx=10, pady=(8, 2))
+
+        # --- Auswahl: auf welchem Spektrum wird markiert -------------------
+        # 30.12.2026 (Nutzer-Wunsch): UMSCHALTER statt Radiobuttons - beim
+        # Oeffnen ist KEINE Auswahl gesetzt und BEIDE Spektren sind sichtbar;
+        # Klick auf "Background"/"Sample" blendet NUR dieses Spektrum ein,
+        # nochmaliger Klick auf dasselbe hebt die Auswahl wieder auf (dann
+        # sind beide sichtbar). Aktive Auswahl: dunkel-cyan wie der
+        # Compton-Button (gleiche Aktiv-Hervorhebung wie im Menueband).
+        row = ttk.Frame(self.top)
+        row.pack(fill="x", padx=8, pady=(2, 0))
+        ttk.Label(row, text="Show / mark:").pack(side="left")
+        self._sel_btns: Dict[str, GNButton] = {}
+        for _key, _label in ((self.BG, "Background"), (self.SMP, "Sample")):
+            _btn = GNButton(row, text=_label, width=11,
+                            command=lambda k=_key: self._toggle_selection(k))
+            _btn.pack(side="left", padx=(8, 0))
+            self._sel_btns[_key] = _btn
+        GNButton(row, text="Clear marks", width=10,
+                 command=self._clear_marks).pack(side="left", padx=(16, 0))
+        GNButton(row, text="Reset view", width=10,
+                 command=self._reset_view).pack(side="left", padx=(6, 0))
+        # 30.12.2026 (Nutzer-Wunsch): Stretch-Slider (wie im interaktiven
+        # Fenster) - nur visuelle Sichtbarkeit, Daten unveraendert.
+        ttk.Label(row, text="Stretch").pack(side="left", padx=(24, 0))
+        ttk.Scale(row, from_=1.0, to=100.0, variable=self._stretch_var,
+                  command=self._on_stretch, length=110).pack(side="left",
+                                                             padx=(4, 0))
+        self._stretch_lbl = ttk.Label(row, text="1x", width=4)
+        self._stretch_lbl.pack(side="left")
+        ttk.Label(row, text="visual only - data unchanged",
+                  foreground="#8a8a8a").pack(side="left", padx=(4, 0))
+
+        # --- Auswahl: wie viele Markierungen pro Spektrum -------------------
+        # 30.12.2026 (Nutzer-Wunsch): 2 / 3 / 4 Linien waehlbar. 2 =
+        # lineare Ausrichtung (bisher); 3/4 = Polynom (Grad n-1) EXAKT
+        # durch die Anker. Zu viele gesetzte Markierungen werden bei der
+        # Verkleinerung verworfen. Gleiche Aktiv-Hervorhebung (dunkel-
+        # cyan) wie bei den Umschalt-Buttons oben.
+        row2 = ttk.Frame(self.top)
+        row2.pack(fill="x", padx=8, pady=(2, 0))
+        ttk.Label(row2, text="Marks per spectrum:").pack(side="left")
+        self._n_btns: Dict[int, GNButton] = {}
+        for _n in (2, 3, 4):
+            _btn = GNButton(row2, text=str(_n), width=3,
+                            command=lambda v=_n: self._set_n_marks(v))
+            _btn.pack(side="left", padx=(8, 0))
+            self._n_btns[_n] = _btn
+        ttk.Label(row2, text="2 = linear   -   3 / 4 = polynomial through "
+                             "the anchors (exact)",
+                  foreground="#8a8a8a").pack(side="left", padx=(12, 0))
+        self._set_n_marks(2, _init=True)
+
+        # --- Plot -----------------------------------------------------------
+        self.canvas = tk.Canvas(self.top, highlightthickness=0,
+                                cursor="crosshair")
+        self.canvas.pack(fill="both", expand=True, padx=8, pady=4)
+        self.canvas.bind("<Configure>", lambda _e: self.redraw())
+        self.canvas.bind("<Button-1>", self._on_click)
+        self.canvas.bind("<MouseWheel>", self._on_wheel)    # macOS/Windows
+        self.canvas.bind("<Button-4>", self._on_wheel)      # Linux hoch
+        self.canvas.bind("<Button-5>", self._on_wheel)      # Linux runter
+        for btn in ("<ButtonPress-2>", "<ButtonPress-3>"):
+            self.canvas.bind(btn, self._pan_press)
+        for btn in ("<B2-Motion>", "<B3-Motion>"):
+            self.canvas.bind(btn, self._pan_move)
+        for btn in ("<ButtonRelease-2>", "<ButtonRelease-3>"):
+            self.canvas.bind(btn, self._pan_release)
+
+        # --- Untere Leiste: Status + Cancel + Calibrate ---------------------
+        bottom = ttk.Frame(self.top)
+        bottom.pack(fill="x", padx=8, pady=(0, 8))
+        GNButton(bottom, text="Cancel", width=9,
+                 command=self.top.destroy).pack(side="right")
+        GNButton(bottom, text="Calibrate", width=10,
+                 command=self._calibrate).pack(side="right", padx=(0, 8))
+        self.status_var = tk.StringVar(value="")
+        ttk.Label(bottom, textvariable=self.status_var,
+                  anchor="w").pack(side="left", fill="x", expand=True)
+        self._update_status()
+        self.redraw()
+
+    # --- Anzeige -----------------------------------------------------------
+
+    def _toggle_selection(self, key: str) -> None:
+        """30.12.2026 (Nutzer-Wunsch): Auswahl umschalten - dieselbe Auswahl
+        nochmal klicken hebt sie auf (dann sind wieder BEIDE Spektren
+        sichtbar); eine andere Auswahl schaltet direkt um. Die aktive
+        Auswahl leuchtet dunkel-cyan (wie der Compton-Button)."""
+        self.sel.set("" if self.sel.get() == key else key)
+        for k, btn in self._sel_btns.items():
+            try:
+                if self.sel.get() == k:
+                    btn._FACE = "#155e6b"          # dunkles Cyan = aktiv
+                    btn._BORDER = "#17becf"
+                else:
+                    btn._FACE = "#3a3a3a"
+                    btn._BORDER = "#6a6a6a"
+                btn._draw()
+            except Exception:
+                pass
+        self._update_status()
+        self.redraw()
+
+    def _set_n_marks(self, n: int, _init: bool = False) -> None:
+        """30.12.2026 (Nutzer-Wunsch): Anzahl der Markierungen pro Spektrum
+        waehlbar (2/3/4). 2 = lineare Ausrichtung; 3/4 = Polynom (Grad n-1)
+        EXAKT durch die Anker. Markierungen ueber der neuen Anzahl werden
+        auf BEIDEN Spektren verworfen. _init: nur beim ersten Aufbau
+        (Statusleiste/Canvas existieren da noch nicht)."""
+        self.n_marks = n
+        for _k in (self.BG, self.SMP):
+            del self.marks[_k][n:]
+        for _v, _btn in self._n_btns.items():
+            try:
+                if _v == n:
+                    _btn._FACE = "#155e6b"          # dunkles Cyan = aktiv
+                    _btn._BORDER = "#17becf"
+                else:
+                    _btn._FACE = "#3a3a3a"
+                    _btn._BORDER = "#6a6a6a"
+                _btn._draw()
+            except Exception:
+                pass
+        if _init:
+            return
+        self._update_status()
+        self.redraw()
+
+    def _update_status(self) -> None:
+        key = self.sel.get()
+        if key:
+            name = "Background" if key == self.BG else "Sample"
+            self.status_var.set(
+                f"Showing + marking: {name} - "
+                f"{len(self.marks[key])}/{self.n_marks} marks set   |   "
+                "click = set / remove a mark, wheel = zoom, right-drag = pan   |   "
+                "click the same button again to show both spectra")
+        else:
+            self.status_var.set(
+                "Both spectra visible - choose 'Background' or 'Sample' to "
+                "isolate one spectrum and set its marks "
+                f"({self.n_marks} per spectrum)")
+
+    def _on_stretch(self, _val=None) -> None:
+        """30.12.2026 (Nutzer-Wunsch): 'Stretch'-Slider wie im interaktiven
+        Fenster - visueller Gain NUR in diesem Werkzeug. Faktor 1x = aus;
+        100x = Exponent 0.2. Die Y-Achsen-Teilstriche wandern mit dem Lift
+        mit, tragen aber weiter die WAHREN Counts. Daten, Markierungen und
+        der Calibrate-Export rechnen unveraendert mit den Rohdaten."""
+        try:
+            f = float(self._stretch_var.get())
+        except (tk.TclError, ValueError):
+            f = 1.0
+        f = max(1.0, min(100.0, f))
+        # 1x -> p=1.0 (aus); 100x -> p=0.2 (linear dazwischen)
+        self.stretch_p = 1.0 if f <= 1.0 else 1.0 - 0.8 * (f - 1.0) / 99.0
+        try:
+            self._stretch_lbl.configure(text=f"{f:.0f}x")
+        except (tk.TclError, AttributeError):
+            pass
+        self.redraw()
+
+    def redraw(self) -> None:
+        c = self.canvas
+        pal = self._pal
+        c.configure(bg=pal["bg"])
+        c.delete("all")
+        W = max(320, int(c.winfo_width()))
+        H = max(240, int(c.winfo_height()))
+        ml, mr, mt, mb = 64, 14, 16, 34
+        x0, x1 = self.x0, self.x1
+        y1 = self._ymax
+        sx = max(1e-9, x1 - x0)
+        self._W, self._H, self._ml, self._mr = W, H, ml, mr
+        self._sx = sx
+
+        # 30.12.2026 (Nutzer-Wunsch): Stretch-Lift wie _yview() im
+        # interaktiven Fenster: d(v) = v^p * top^(1-p) (p<1). Das sichtbare
+        # Maximum bleibt oben, kleine Signale wandern sichtbar nach oben;
+        # normalisiert am sichtbaren Maximum, damit d(top) = top. Rein
+        # visuell - Achsenlabels tragen weiterhin die echten Counts.
+        _p = self.stretch_p
+        _top = max(1.0, y1)
+
+        def _lift(v: float) -> float:
+            if _p >= 1.0 or v <= 0.0:
+                return v
+            return (v ** _p) * (_top ** (1.0 - _p))
+
+        def X(e: float) -> float:
+            return ml + (e - x0) / sx * (W - ml - mr)
+
+        def Y(v: float) -> float:
+            return H - mb - _lift(max(0.0, v)) / y1 * (H - mt - mb)
+
+        self._X = X
+        c.create_rectangle(ml, mt, W - mr, H - mb, outline=pal["grid"])
+
+        # senkrechtes Grid + Energielabels (1-2-5-Leiter wie im Hauptfenster)
+        step = InteractiveModeWindow._nice_step(sx / 7.0)
+        if step >= 1.0:
+            fmt_x = lambda e: f"{e:.0f}"          # noqa: E731
+        elif step >= 0.1:
+            fmt_x = lambda e: f"{e:.1f}"          # noqa: E731
+        else:
+            fmt_x = lambda e: f"{e:.2f}"          # noqa: E731
+        k = math.ceil(x0 / step)
+        while k * step <= x1:
+            px = X(k * step)
+            c.create_line(px, mt, px, H - mb, fill=pal["faint"])
+            c.create_line(px, H - mb, px, H - mb + 4, fill=pal["fg"])
+            c.create_text(px, H - mb + 13, text=fmt_x(k * step),
+                          fill=pal["fg"], font=("Helvetica", 8))
+            k += 1
+        # waagerechtes Grid: vier Teile der sichtbaren Maximal Hoehe
+        for i in (1, 2, 3, 4):
+            v = y1 * i / 4.0
+            py = Y(v)
+            c.create_line(ml, py, W - mr, py, fill=pal["faint"])
+            c.create_text(ml - 6, py, text=f"{v:,.0f}", fill=pal["fg"],
+                          font=("Helvetica", 8), anchor="e")
+        c.create_text(ml - 6, Y(0.0), text="0", fill=pal["fg"],
+                      font=("Helvetica", 8), anchor="e")
+        c.create_text(W // 2, H - 8, text="Energy [keV]", fill=pal["fg"],
+                      font=("Helvetica", 9))
+
+        # die Kurven (geglaettet - NUR Anzeige). 30.12. (Nutzer-Wunsch):
+        # ohne Auswahl sind BEIDE Spektren sichtbar; mit Auswahl nur das
+        # gewaehlte (Legende + Markierungen folgen derselben Auswahl).
+        _sel = self.sel.get()
+        _shown = (self.BG, self.SMP) if not _sel else (_sel,)
+        _series = {self.BG: (self._b_e, self._b_disp, pal["rawbg"], "B"),
+                   self.SMP: (self._s_e, self._s_disp, pal["sample"], "S")}
+        for _key in _shown:
+            e_ser, y_ser, col, _tag = _series[_key]
+            stride = max(1, len(e_ser) // 1500)
+            pts: List[float] = []
+            for i in range(0, len(e_ser), stride):
+                e = e_ser[i]
+                if e < x0 or e > x1:
+                    continue
+                pts.extend((X(e), Y(y_ser[i])))
+            if len(pts) >= 4:
+                c.create_line(*pts, fill=col, width=1)
+
+        # Legende oben rechts (nur die sichtbaren Spektren)
+        lx = W - mr - 10
+        _ly = mt + 8
+        for _key in _shown:
+            _e_ser, _y_ser, col, _tag = _series[_key]
+            c.create_line(lx - 110, _ly, lx - 86, _ly, fill=col)
+            c.create_text(lx - 82, _ly,
+                          text=("Background" if _key == self.BG else "Sample"),
+                          anchor="w", fill=pal["fg"], font=("Helvetica", 8))
+            _ly += 14
+
+        # Markierungen: gestrichelte Senkrechte + Label ueber der Achse
+        # (nur die des sichtbaren Spektrums)
+        for _key in _shown:
+            _e_ser, _y_ser, col, tag = _series[_key]
+            for i, e in enumerate(self.marks[_key]):
+                if e < x0 or e > x1:
+                    continue
+                px = X(e)
+                c.create_line(px, mt, px, H - mb, fill=col, width=1,
+                              dash=(5, 3))
+                c.create_text(px + 4, H - mb - 8, text=f"{tag}{i + 1}",
+                              anchor="w", fill=col, font=("Helvetica", 8,
+                                                          "bold"))
+
+    # --- Maus ---------------------------------------------------------------
+
+    def _x_at(self, px: float) -> float:
+        """Energie unter einem Canvas-Pixel (auf den Blickbereich geklemmt)."""
+        e = self.x0 + (px - self._ml) / max(1.0, self._W - self._ml
+                                            - self._mr) * self._sx
+        return min(max(e, self.x0), self.x1)
+
+    def _on_click(self, ev) -> None:
+        key = self.sel.get()
+        if not key:
+            # 30.12. (Nutzer-Wunsch): ohne Auswahl ist beides sichtbar -
+            # zum Setzen von Markierungen zuerst eins waehlen.
+            self.status_var.set(
+                "Choose 'Background' or 'Sample' first - then click the "
+                "spectrum to set a mark.")
+            return
+        # Klick auf eine vorhandene Markierung des gewaehlten Spektrums
+        # -> Markierung loeschen (Korrektur).
+        for i, e in enumerate(self.marks[key]):
+            if self._X is not None and abs(self._X(e) - ev.x) <= 6:
+                self.marks[key].pop(i)
+                self._update_status()
+                self.redraw()
+                return
+        if len(self.marks[key]) >= self.n_marks:
+            self.status_var.set(
+                f"{self.n_marks} marks set on this spectrum - click a mark "
+                "to remove it, press 'Clear marks', or 'Calibrate'.")
+            return
+        self.marks[key].append(self._x_at(ev.x))
+        self._update_status()
+        self.redraw()
+
+    def _on_wheel(self, ev) -> None:
+        if getattr(ev, "num", None) == 4:
+            factor = 0.85
+        elif getattr(ev, "num", None) == 5:
+            factor = 1.0 / 0.85
+        else:
+            factor = 0.85 if int(getattr(ev, "delta", 0)) > 0 else 1.0 / 0.85
+        span = self.x1 - self.x0
+        new_span = span * factor
+        full = self._x_full[1] - self._x_full[0]
+        if new_span > full or new_span < 2.0:
+            return                     # nicht weiter raus als die Daten / rein
+        center = self._x_at(ev.x)
+        self.x0 = center - (center - self.x0) * factor
+        self.x1 = center + (self.x1 - center) * factor
+        if self.x0 < self._x_full[0]:
+            self.x1 += self._x_full[0] - self.x0
+            self.x0 = self._x_full[0]
+        if self.x1 > self._x_full[1]:
+            self.x0 -= self.x1 - self._x_full[1]
+            self.x1 = self._x_full[1]
+        self.redraw()
+
+    def _pan_press(self, ev) -> None:
+        self._pan = (float(ev.x), self.x0, self.x1)
+
+    def _pan_move(self, ev) -> None:
+        if self._pan is None:
+            return
+        span = self._pan[2] - self._pan[1]
+        de = -(float(ev.x) - self._pan[0]) / max(
+            1.0, self._W - self._ml - self._mr) * span
+        x0, x1 = self._pan[1] + de, self._pan[2] + de
+        if x0 < self._x_full[0]:
+            x1 += self._x_full[0] - x0
+            x0 = self._x_full[0]
+        if x1 > self._x_full[1]:
+            x0 -= x1 - self._x_full[1]
+            x1 = self._x_full[1]
+        self.x0, self.x1 = x0, x1
+        self.redraw()
+
+    def _pan_release(self, _ev) -> None:
+        self._pan = None
+
+    def _reset_view(self) -> None:
+        self.x0, self.x1 = self._x_full
+        self.redraw()
+
+    def _clear_marks(self) -> None:
+        self.marks = {self.BG: [], self.SMP: []}
+        self._update_status()
+        self.redraw()
+
+    # --- Kalibrieren ----------------------------------------------------------
+
+    def _new_name(self) -> str:
+        base = os.path.basename(self.sample)
+        if base.lower().startswith("bgcal_"):
+            return base              # schon einmal kalibriert - im Platz ueberschreiben
+        return "bgCal_" + base
+
+    def _calibrate(self) -> None:
+        bg = sorted(self.marks[self.BG])
+        smp = sorted(self.marks[self.SMP])
+        n = self.n_marks
+        if len(bg) != n or len(smp) != n:
+            messagebox.showwarning(
+                "Background calibration",
+                f"Set {n} marks on EACH spectrum first:\n"
+                "select 'Background' or 'Sample' above, then\n"
+                "click the sharp anchor lines (e.g. K40 at 1460 keV or\n"
+                "the Pb fluorescence around 72-88 keV).",
+                parent=self.top)
+            return
+        if n == 2:
+            m = bgcal_linear_map(bg, smp)
+            if m is None:
+                messagebox.showwarning(
+                    "Background calibration",
+                    "The two sample marks are too close together -\n"
+                    "pick two lines further apart.", parent=self.top)
+                return
+            a, b = m
+            if (not math.isfinite(a)) or (not math.isfinite(b)) or a <= 0:
+                messagebox.showerror(
+                    "Background calibration",
+                    "The marks do not give a valid alignment\n"
+                    "(check that each pair sits on one sharp line).",
+                    parent=self.top)
+                return
+            coeffs: List[float] = [a, b]
+            fit_desc = (f"Linear alignment of the sample axis:\n"
+                        f"  E' = {a:.6f} * E {b:+.4f}")
+        else:
+            # 30.12.2026 (Nutzer-Wunsch): 3/4 Anker -> Polynom (Grad n-1)
+            # EXAKT durch die Paare; Monotonie ueber den gesamten Sample-
+            # Bereich pruefen (kein Zurueckknicken der Energieachse).
+            coeffs = bgcal_poly_map(bg, smp)
+            if coeffs is None or not all(math.isfinite(c) for c in coeffs):
+                messagebox.showwarning(
+                    "Background calibration",
+                    "The sample marks are too close together -\n"
+                    "pick lines further apart.", parent=self.top)
+                return
+            if not bgcal_poly_monotonic(coeffs, self._s_e[0], self._s_e[-1]):
+                messagebox.showerror(
+                    "Background calibration",
+                    "This polynomial turns around inside the spectrum "
+                    "range -\nthe energy axis would fold onto itself.\n"
+                    "Pick anchors further apart, or use fewer marks.",
+                    parent=self.top)
+                return
+            fit_desc = (f"Polynomial alignment of the sample axis "
+                        f"(degree {n - 1}, exact through {n} anchors):\n"
+                        f"  {bgcal_poly_str(coeffs)}")
+        new_path = os.path.join(INPUT_DIR, self._new_name())
+        if not messagebox.askyesno(
+                "Calibrate sample -> background?",
+                f"{fit_desc}\n\n"
+                "CAUTION: the sample RAW DATA is rewritten.\n"
+                f"The aligned file will be saved as:\n"
+                f"  {os.path.basename(new_path)}\n"
+                "(the original sample file is renamed).\n\n"
+                "Continue?",
+                parent=self.top):
+            return
+        try:
+            bgcal_write_aligned(self._s_rows, new_path, coeffs)
+        except OSError as exc:
+            messagebox.showerror(
+                "Background calibration",
+                f"The aligned file could not be written:\n{exc}",
+                parent=self.top)
+            return
+        if os.path.realpath(new_path) != os.path.realpath(self.sample):
+            try:
+                # Umbenennen-Bediutung: das Original gibt die Sample-Rolle ab.
+                os.remove(self.sample)
+            except OSError as exc:
+                messagebox.showwarning(
+                    "Background calibration",
+                    f"The aligned file was written, but the original\n"
+                    f"'{os.path.basename(self.sample)}' could not be "
+                    f"removed:\n{exc}\n"
+                    "Please delete it manually so the app uses the "
+                    "new file.", parent=self.top)
+        self.top.destroy()
+        try:
+            self.parent._bgcal_reload(new_path, self.background)
+        except Exception:
+            messagebox.showinfo(
+                "Background calibration",
+                "The aligned sample was written, but the open\n"
+                "interactive window could not reload the net spectrum.",
+                parent=self.gui.root)
 
 
 def main() -> None:

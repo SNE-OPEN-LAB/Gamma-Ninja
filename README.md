@@ -286,6 +286,31 @@ the area between them is filled + hatched = 'Compton Continuum' (like the
 manual overlay). Saved per spectrum and included in the report PDF's
 spectrum pages; switch the tool on again to re-place the lines.
 
+The **'Backgr. Cal.'** button (menu bar, second row) opens the background
+calibration tool. Over long counting runs the spectrum can drift, so
+sample and background no longer match line by line - the subtraction then
+leaves artifacts on sharp peaks. The tool aligns the sample to the
+background: a chosen number of marks per spectrum (background =
+reference, exact fit - alignment only, the real energy calibration still
+happens on the net spectrum). Both spectra are shown at first; picking
+'Background' or 'Sample' isolates that one spectrum for setting its marks
+(pick the same button again to show both). The **Marks** selector
+(2 / 3 / 4) sets how many anchors per spectrum: 2 = linear alignment,
+3 or 4 = a polynomial that passes exactly through the anchors (checked
+to stay monotonic - no folding of the energy axis). The **Stretch**
+slider (1-100x) lifts small
+signals for better visibility - the same visual gain as in the interactive
+window; display only, data unchanged. **Calibrate** rewrites the aligned sample raw
+data and saves it as `INPUT/bgCal_<name>.csv` (the original is renamed),
+then the net spectrum reloads automatically. **Caution: raw data is
+modified.** Helpful especially for very weak samples; for strong
+activities it is usually not needed. Good anchor lines: Pb fluorescence
+(~72-88 keV) and K40 (1460 keV). Needs a sample AND a background in INPUT
+(not available with a single spectrum). Smoothing stays on - display only,
+saved raw data is never smoothed. "Cancel" aborts without changes.
+
+![Gamma Ninja GUI](assets/Twelve.png)
+
 The window's own "Smooth" box (top bar, same list as section 4) and the
 "PDF-preferences" button (plot ranges, log views, decay schemes)
 shape the report - sections 4 and 5 do not apply here; the peak work
@@ -403,6 +428,18 @@ concentration (Bq/kg). Open it with the
 **Calculator** button in the top-right row of the window, or via File →
 "Activity calculator (Bq/kg)".
 
+> **Geometry note (also a banner in the window):** the sample measurement
+> must use **exactly the same geometry as the reference measurement** -
+> same container, same position, same detector setup. The calibration
+> factor only holds for that geometry; anything else voids CF - and every
+> result.
+
+ROI counts are net counts (background already subtracted), e.g. the
+values the analysis reports for a peak. The math follows
+`Cs137_Quantifizierung/Cs137_Quantifizierung.xlsx`:
+`A(REF) = C(LAB) · m(REF)`, `R = N / t`, `CF = A(REF) / R(REF)`,
+`A(Prob) = CF · R(Prob)`, `C(Prob) = A(Prob) / m(Prob)`.
+
 **Left side - Bq/kg by comparison with a reference measurement**
 
 <img src="assets/Eight.png" alt="Gamma Ninja GUI" width="60%">
@@ -463,18 +500,6 @@ concentration (Bq/kg). Open it with the
   K-fluorescence report.
 
 <img src="assets/Ten.png" alt="Gamma Ninja GUI" width="100%">
-
-> **Geometry note (also a banner in the window):** the sample measurement
-> must use **exactly the same geometry as the reference measurement** -
-> same container, same position, same detector setup. The calibration
-> factor only holds for that geometry; anything else voids CF - and every
-> result.
-
-ROI counts are net counts (background already subtracted), e.g. the
-values the analysis reports for a peak. The math follows
-`Cs137_Quantifizierung/Cs137_Quantifizierung.xlsx`:
-`A(REF) = C(LAB) · m(REF)`, `R = N / t`, `CF = A(REF) / R(REF)`,
-`A(Prob) = CF · R(Prob)`, `C(Prob) = A(Prob) / m(Prob)`.
 
 ## Decay-scheme pages
 

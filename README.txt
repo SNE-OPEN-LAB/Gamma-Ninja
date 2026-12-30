@@ -279,6 +279,33 @@ The form on the left is grouped into sections 1 to 6:
      overlay). Saved per spectrum and included in the PDF's spectrum
      pages; switch the tool on again to re-place the lines.
 
+     The "Backgr. Cal." button (menu bar) opens the background
+     calibration tool. Over long counting runs the spectrum can
+     drift, so sample and background no longer match line by line -
+     the subtraction then leaves artifacts on sharp peaks. The tool
+     aligns the sample to the background: two marks per spectrum
+     (background = reference, linear fit - alignment only, the real
+     energy calibration still happens on the net spectrum). Both
+     spectra are shown at first; picking "Background" or "Sample"
+     isolates that one spectrum for setting its marks (pick the same
+     button again to show both). The "Marks" selector (2 / 3 / 4)
+     sets how many anchors per spectrum: 2 = linear alignment, 3 or
+     4 = a polynomial that passes exactly through the anchors
+     (checked to stay monotonic - no folding of the energy axis).
+     The "Stretch" slider (1-100x)
+     lifts small signals for better visibility - the same visual
+     gain as in the interactive window; display only, data
+     unchanged. "Calibrate" rewrites the aligned
+     sample raw data and saves it as INPUT/bgCal_<name>.csv (the
+     original is renamed), then the net spectrum reloads
+     automatically. CAUTION: raw data is modified. Helpful especially
+     for very weak samples; for strong activities it is usually not
+     needed. Good anchor lines: Pb fluorescence (~72-88 keV) and K40
+     (1460 keV). Needs a sample AND a background in INPUT (not
+     available with a single spectrum). Smoothing stays on - display
+     only, saved raw data is never smoothed. "Cancel" aborts without
+     changes.
+
   Manual Overlay (in the Analysis Options box)
      The classic way (formerly "Run analysis"): you set up what the engine
      should look for and it evaluates the spectrum in one run.
